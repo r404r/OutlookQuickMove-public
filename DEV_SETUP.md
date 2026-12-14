@@ -134,10 +134,19 @@ textSearch.Focus();
 - 建议使用代码签名证书。
 - 确认目标电脑已安装 VSTO Runtime。
 
-## 维护者发布流程
+## 自动发布
+
+在 `main` 完成代码审查后，将新的四段式版本标签推送到同一提交。版本号必须高于最新发布版，例如 `v1.0.1.6`。使用维护者的 Git 身份推送标签，发布完成前保持 main 不变。
+
+- [构建工作流](.github/workflows/release.yml)验证标签并编译 Release DLL。
+- [发布工作流](.github/workflows/publish.yml)在构建成功后，从默认分支重新核对标签和提交。只有 main 可使用 `release-signing` 环境。签名作业在临时 Windows runner 上生成安装包并校验，只有安装包交给发布作业。发布作业复核标签、提交及附件 SHA-256，创建草稿并发布。请勿把签名材料写入仓库、日志或缓存。
+- 在 Actions 手动选择 main 运行构建工作流，可以用正式证书验证完整打包流程。该检查使用演练版本号，跳过附件上传和对外发布。
+- 已有同名标签或草稿时请先检查记录，不要移动标签或覆盖附件。
+
+## 备用手工发布流程
 
 1. 审查公开源码、提交身份及截图，为确认的提交创建新的 `vX.Y.Z.W` 标签并推送。不要移动已有标签。
-2. 在 Actions 选择 [Build and draft release](.github/workflows/release.yml)，从该标签运行。Windows 构建通过后，工作流会为该标签创建草稿。选择分支运行时只检查编译。
+2. 在 Actions 选择 [Build and draft release](.github/workflows/release.yml)，从该标签运行。Windows 构建通过后，工作流会为该标签创建草稿。选择 main 运行时会触发上述签名检查。
 3. 在隔离的 Windows 签名环境检出同一标签，用 VS 2022 MSBuild 的 Publish 目标构建 Release。将 `ApplicationVersion` 设为去掉 v 的四段版本号，仅为这次发布启用签名。保持 Release 调试符号关闭。签名密钥和本地配置不得上传。
 4. 在签名机独立验证安装程序和两份 ClickOnce 清单的签名、发布者、版本及文件哈希。检查安装包没有个人信息、调试路径或密钥。把 `setup.exe`、顶层 `OutlookQuickMove.vsto` 以及只含本次版本的 `Application Files` 目录打包为 `OutlookQuickMove-X.Y.Z.W.7z`。用 `Get-FileHash` 计算本机压缩包的 SHA-256。
 5. 将该附件上传到草稿，在发行说明中列出 SHA-256。核对后从 **main** 手动运行 [Verify and publish ClickOnce](.github/workflows/publish.yml)。默认模式 `rehearse` 使用一次性证书演练打包，不发布。正式发布时选择 `publish-draft`，输入标签和签名机计算的 SHA-256。校验通过即公开发布。发布后再次核对下载文件的摘要。

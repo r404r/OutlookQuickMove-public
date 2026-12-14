@@ -1,6 +1,9 @@
 name: Verify and publish ClickOnce
 
 on:
+  workflow_run:
+    workflows: [Build and draft release]
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
@@ -20,7 +23,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: publish-${{ inputs.tag }}
+  group: publish-${{ inputs.tag || github.event.workflow_run.display_title }}
   cancel-in-progress: false
 
 jobs:
@@ -56,25 +59,32 @@ jobs:
           ref: ${{ steps.revision.outputs.commit }}
           persist-credentials: false
 
-      - name: Select Visual Studio 2022
+      - &msbuild
+        name: Select Visual Studio 2022
         uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
         with:
           vs-version: '[17.0,18.0)'
           msbuild-architecture: x86
 
-      - name: Build and package with a disposable test certificate
+      - name: Create a disposable test certificate
         shell: pwsh
-        env:
-          TAG: ${{ inputs.tag }}
         run: |
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=ClickOnce rehearsal' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
+          "SIGNING_ID=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+
+      - &package
+        name: Sign and package ClickOnce
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag || env.RELEASE_TAG }}
+        run: |
           $output = Join-Path $env:RUNNER_TEMP 'publish'
           $options = @(
             '/t:Publish'
             '/p:Configuration=Release'
             '/p:SignManifests=true'
             '/p:ManifestKeyFile='
-            "/p:ManifestCertificateThumbprint=$($cert.Thumbprint)"
+            "/p:ManifestCertificateThumbprint=$env:SIGNING_ID"
             "/p:ApplicationVersion=$($env:TAG.Substring(1))"
             "/p:PublishDir=$output\"
             "/p:PublishUrl=$output\"
@@ -95,7 +105,7 @@ jobs:
         name: Verify ClickOnce files, signer identity and privacy
         shell: pwsh
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || env.RELEASE_TAG }}
           SIGNER: ${{ inputs.mode == 'rehearse' && 'CN=ClickOnce rehearsal' || 'CN=r404r' }}
         run: |
           7z x installer.7z -oPackage -bso0
@@ -119,6 +129,7 @@ jobs:
           }
           $signer = (Get-AuthenticodeSignature -LiteralPath setup.exe).SignerCertificate
           if ($signer.Subject -cne $env:SIGNER) { throw 'Unexpected installer signer.' }
+          if ($env:SIGNING_ID -and $signer.Thumbprint -ne $env:SIGNING_ID) { throw 'Unexpected signing key.' }
           $mage = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows" -Filter mage.exe -Recurse |
             Where-Object FullName -like '*\NETFX 4.8 Tools\mage.exe' | Select-Object -First 1
           if (!$mage) { throw 'Mage.exe not found.' }
@@ -133,6 +144,15 @@ jobs:
             }
             if ($file -eq $deployment -and $xml.assembly.dependency.dependentAssembly.codebase -cne $manifest) {
               throw 'Deployment points to a different version.'
+            }
+          }
+          foreach ($entry in $xml.SelectNodes("//*[local-name()='dependentAssembly'][@codebase]")) {
+            $file = Join-Path $dir ($entry.codebase + '.deploy')
+            $hash = $entry.SelectSingleNode(".//*[local-name()='DigestValue']")
+            $method = $entry.SelectSingleNode(".//*[local-name()='DigestMethod']").Algorithm.Split('#')[-1]
+            if ($method -notin 'sha256','sha384','sha512' -or
+                (Get-FileHash -LiteralPath $file -Algorithm $method).Hash -ne [Convert]::ToHexString([Convert]::FromBase64String($hash.InnerText))) {
+              throw 'Signed dependency digest mismatch.'
             }
           }
           if ((Get-FileHash $deployment).Hash -ne (Get-FileHash "$dir\$deployment").Hash) {
@@ -203,3 +223,156 @@ jobs:
             (.assets[0].id | tostring) == env.ASSET and
             .assets[0].digest == ("sha256:" + (env.SHA256 | ascii_downcase))'
           gh api --method PATCH "$api/releases/$RELEASE" -F draft=false -f make_latest=true --jq .html_url
+
+  sign:
+    # workflow_run executes the workflow from the default branch. No checkout,
+    # artifact or cache from the triggering run is used for privileged signing.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.path == '.github/workflows/release.yml' &&
+      (github.event.workflow_run.event == 'push' ||
+       (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: windows-2022
+    timeout-minutes: 15
+    environment: release-signing
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      digest: ${{ steps.bundle.outputs.digest }}
+    steps:
+      - name: Check main and the release version before accessing the signing key
+        id: plan
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER: ${{ github.event.workflow_run.event }}
+          VERSION_TAG: ${{ github.event.workflow_run.display_title }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          $main = gh api "repos/$repo/commits/main" --jq .sha
+          if ($LASTEXITCODE -or $main -ne $env:GITHUB_SHA) { throw 'The main branch has advanced.' }
+          if ($env:TRIGGER -eq 'workflow_dispatch') {
+            "RELEASE_TAG=v0.0.0.1" >> $env:GITHUB_ENV
+            "tag=v0.0.0.1" >> $env:GITHUB_OUTPUT
+            return
+          }
+          $tag = $env:VERSION_TAG
+          if ($tag -cnotmatch '^v(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){3}$') { throw 'Invalid release tag.' }
+          $target = gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha
+          if ($LASTEXITCODE -or $target -ne $main) { throw 'Release tag must point to main.' }
+          $latest = gh api "repos/$repo/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -or [version]$tag.Substring(1) -le [version]$latest.Substring(1)) { throw 'Version must increase.' }
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Check out the exact main commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - *msbuild
+      - name: Load the signing certificate on the ephemeral runner
+        shell: pwsh
+        env:
+          BUNDLE: ${{ secrets.SIGNING_PFX_BASE64 }}
+          PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Checkout mismatch.' }
+          if (!$env:BUNDLE -or !$env:PASSWORD) { throw 'Signing environment is not configured.' }
+          $bytes = [Convert]::FromBase64String($env:BUNDLE)
+          $flags = [Security.Cryptography.X509Certificates.X509KeyStorageFlags]'UserKeySet, PersistKeySet'
+          $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes, $env:PASSWORD, $flags)
+          [Array]::Clear($bytes)
+          if (!$cert.HasPrivateKey -or $cert.Subject -cne 'CN=r404r' -or
+              $cert.NotAfter -le (Get-Date) -or $cert.NotBefore -gt (Get-Date)) {
+            throw 'Expected a valid r404r code signing key.'
+          }
+          Write-Output "::add-mask::$($cert.Thumbprint)"
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new('My','CurrentUser')
+          try {
+            $store.Open('ReadWrite')
+            $store.Add($cert)
+            "SIGNING_ID=$($cert.Thumbprint)" >> $env:GITHUB_ENV
+          } finally {
+            $store.Dispose()
+            $cert.Dispose()
+          }
+
+      - *package
+      - name: Remove the signing key
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:SIGNING_ID) {
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$env:SIGNING_ID" -DeleteKey -ErrorAction Stop
+          }
+
+      - *check-files
+      - name: Compute the verified archive digest
+        id: bundle
+        shell: pwsh
+        run: |
+          $digest = (Get-FileHash -LiteralPath installer.7z).Hash.ToLowerInvariant()
+          "digest=$digest" >> $env:GITHUB_OUTPUT
+
+      - name: Transfer only the verified installer for tag pushes
+        if: github.event.workflow_run.event == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: installer.7z
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  release:
+    needs: sign
+    if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download the archive from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify the uploaded draft before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.sign.outputs.tag }}
+          DIGEST: ${{ needs.sign.outputs.digest }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          check_refs() {
+            test "$(gh api "$api/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            test "$(gh api "$api/commits/refs/tags/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          }
+          check_refs
+          printf '%s  installer.7z\n' "$DIGEST" | sha256sum --check -
+          asset="OutlookQuickMove-${TAG#v}.7z"
+          mv installer.7z "$asset"
+          cat > notes.md <<EOF
+          For classic Outlook on Windows with .NET Framework 4.8. Extract all files, close Outlook and run setup.exe.
+          This installer uses the self-signed CN=r404r certificate. Use it only on devices where this publisher is trusted.
+
+          [User guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/USER_GUIDE.md) · [中文使用指南](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/USER_GUIDE.zh-CN.md)
+
+          SHA-256 ($asset) $DIGEST
+          EOF
+          gh release create "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "OutlookQuickMove ${TAG#v}" --notes-file notes.md
+          id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          check_refs
+          gh api "$api/releases/$id" | jq -e --arg file "$asset" '
+            .draft and .tag_name == env.TAG and (.assets | length == 1) and
+            .assets[0].name == $file and .assets[0].digest == ("sha256:" + env.DIGEST)'
+          gh api --method PATCH "$api/releases/$id" -F draft=false -f make_latest=true --jq .html_url
