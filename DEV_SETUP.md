@@ -134,3 +134,10 @@ textSearch.Focus();
 - 建议使用代码签名证书。
 - 确认目标电脑已安装 VSTO Runtime。
 
+## 维护者发布流程
+
+1. 审查公开源码、提交身份及截图，为确认的提交创建新的 `vX.Y.Z.W` 标签并推送。不要移动已有标签。
+2. 在 Actions 选择 [Build and draft release](.github/workflows/release.yml)，从该标签运行。Windows 构建通过后，工作流会为该标签创建草稿。选择分支运行时只检查编译。
+3. 在隔离的 Windows 签名环境检出同一标签，用 VS 2022 MSBuild 的 Publish 目标构建 Release。将 `ApplicationVersion` 设为去掉 v 的四段版本号，仅为这次发布启用签名。保持 Release 调试符号关闭。签名密钥和本地配置不得上传。
+4. 在签名机独立验证安装程序和两份 ClickOnce 清单的签名、发布者、版本及文件哈希。检查安装包没有个人信息、调试路径或密钥。把 `setup.exe`、顶层 `OutlookQuickMove.vsto` 以及只含本次版本的 `Application Files` 目录打包为 `OutlookQuickMove-X.Y.Z.W.7z`。用 `Get-FileHash` 计算本机压缩包的 SHA-256。
+5. 将该附件上传到草稿，在发行说明中列出 SHA-256。核对后从 **main** 手动运行 [Verify and publish ClickOnce](.github/workflows/publish.yml)。默认模式 `rehearse` 使用一次性证书演练打包，不发布。正式发布时选择 `publish-draft`，输入标签和签名机计算的 SHA-256。校验通过即公开发布。发布后再次核对下载文件的摘要。
