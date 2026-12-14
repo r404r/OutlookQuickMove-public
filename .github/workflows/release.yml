@@ -1,0 +1,63 @@
+name: Build and draft release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Check out selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Visual Studio 2022
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
+        with:
+          vs-version: '[17.0,18.0)'
+          msbuild-architecture: x86
+
+      - name: Verify revision and compile the Release DLL
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cnotmatch '^v[0-9]+(\.[0-9]+){3}$') {
+            throw 'Expected a vX.Y.Z.W tag.'
+          }
+
+          $options = @(
+            '/t:Build'
+            '/p:Configuration=Release'
+            '/p:SignManifests=false'
+            '/p:PrepareForRunDependsOn=CopyFilesToOutputDirectory'
+            '/warnAsError:MSB3245'
+            '/v:minimal'
+          )
+          MSBuild.exe OutlookQuickMove\OutlookQuickMove.csproj @options
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = Get-Item -LiteralPath 'OutlookQuickMove\bin\Release\OutlookQuickMove.dll' -ErrorAction Stop
+          [Reflection.AssemblyName]::GetAssemblyName($dll.FullName).FullName
+
+  draft:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create a draft for the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          test "$actual" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --title "OutlookQuickMove ${GITHUB_REF_NAME#v}" \
+            --notes "Awaiting the signed installer and release notes."

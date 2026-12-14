@@ -38,18 +38,23 @@ namespace OutlookQuickMove
                     }
 
                     Outlook.NameSpace session = null;
+                    Outlook.Stores pending = null;
                     try
                     {
                         session = application.Session;
-                        trackedStores = session.Stores;
+                        pending = session.Stores;
+                        Outlook.StoresEvents_12_StoreAddEventHandler subscription = OnStoreAdd;
+                        pending.StoreAdd += subscription;
+                        trackedStores = pending;
+                        handler = subscription;
+                        pending = null; // Ownership transfers only after subscription succeeds.
                     }
                     finally
                     {
+                        ComUtil.Release(pending);
                         ComUtil.Release(session);
                     }
 
-                    handler = OnStoreAdd;
-                    trackedStores.StoreAdd += handler;
                     QuickMoveLog.Write("store-add tracker started.");
                 }
             }
@@ -65,14 +70,20 @@ namespace OutlookQuickMove
             {
                 lock (Gate)
                 {
-                    if (trackedStores != null && handler != null)
+                    try
                     {
-                        trackedStores.StoreAdd -= handler;
+                        if (trackedStores != null && handler != null)
+                        {
+                            trackedStores.StoreAdd -= handler;
+                        }
                     }
-
-                    handler = null;
-                    ComUtil.Release(trackedStores);
-                    trackedStores = null;
+                    finally
+                    {
+                        var stores = trackedStores;
+                        trackedStores = null;
+                        handler = null;
+                        ComUtil.Release(stores);
+                    }
                 }
             }
             catch (Exception ex)

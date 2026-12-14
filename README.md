@@ -50,6 +50,9 @@ distributing to other machines, supply your own code-signing certificate and set
 
 ## Install
 
+For a signed installer, download the archive from [Releases](https://github.com/r404r/OutlookQuickMove-public/releases/latest),
+extract all files, close Outlook and run `setup.exe`. The instructions below cover local builds.
+
 Build the project first so the `.vsto` deployment manifest exists under the output folder.
 
 Debug build manifest:
@@ -88,6 +91,11 @@ Available buttons:
   remembered-moves cap and a clear option).
 
 In the Quick Move dialog, type to filter folders, use `Up` / `Down` to change the highlighted candidate, and press `Enter` to confirm.
+
+Use `OK(Conversation)` to preview the selected messages and the other messages Outlook
+can find in their conversations, including sent mail. Review the source folders, other data
+files and undo limit, then choose `Move listed messages`. Each message moves at most once.
+Future replies are unaffected. See [the user guide](docs/USER_GUIDE.md#move-conversations).
 
 ## Go to a folder
 

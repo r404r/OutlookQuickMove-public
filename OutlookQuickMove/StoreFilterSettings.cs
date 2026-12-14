@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 
@@ -10,15 +9,17 @@ namespace OutlookQuickMove
     {
         private const string FilterFileName = "store-filter.txt";
         private const string RootFileName = "store-filter-roots.txt";
+        // Older builds skip lines without four tab-separated fields.
+        private const string PartialScanMarker = "#partial";
         private static readonly object RootGate = new object();
 
-        public static HashSet<string> LoadEnabledStoreKeys()
+        public static bool TryLoadEnabledStoreKeys(out HashSet<string> keys)
         {
-            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var raw = LoadRawSettings();
-            if (string.IsNullOrWhiteSpace(raw))
+            keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string raw;
+            if (!StateFile.TryRead(FilterFileName, out raw))
             {
-                return keys;
+                return false;
             }
 
             foreach (var line in raw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
@@ -30,84 +31,72 @@ namespace OutlookQuickMove
                 }
             }
 
-            return keys;
+            return true;
         }
 
-        /// <summary>
-        /// The saved store root identities to enumerate. An empty filter means "all stores", so in
-        /// that case every saved root is returned (this is what lets the default configuration use
-        /// the saved-root fast path instead of binding the whole <c>Stores</c> collection). With an
-        /// explicit subset, only the enabled keys are returned. Only entries with a usable root
-        /// identity are included.
-        /// </summary>
-        public static List<StoreFilterEntry> LoadEnabledStoreEntries(HashSet<string> enabledStoreKeys)
+        // A successfully read, empty baseline permits bootstrap. A failed read must never
+        // authorize a full scan or a read-modify-write against an empty list.
+        public static bool TryLoadStoreRoots(out List<StoreFilterEntry> entries, out bool incomplete)
         {
-            var result = new List<StoreFilterEntry>();
-            var filterIsAll = enabledStoreKeys == null || enabledStoreKeys.Count == 0;
-            foreach (var entry in LoadAllStoreEntries())
-            {
-                if (!entry.HasRootIdentity)
-                {
-                    continue;
-                }
-
-                if (filterIsAll || enabledStoreKeys.Contains(entry.StoreKey))
-                {
-                    result.Add(entry);
-                }
-            }
-
-            return result;
-        }
-
-        /// <summary>
-        /// Whether the persisted root baseline contains at least one usable root. Used to decide
-        /// whether a one-time bootstrap scan is needed — as opposed to the enable filter simply
-        /// matching none of the saved roots, which must NOT trigger a full store scan.
-        /// </summary>
-        public static bool HasAnyStoreRoots()
-        {
-            foreach (var entry in LoadAllStoreEntries())
-            {
-                if (entry.HasRootIdentity)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static List<StoreFilterEntry> LoadAllStoreEntries()
-        {
-            var entries = new List<StoreFilterEntry>();
+            incomplete = false;
+            entries = new List<StoreFilterEntry>();
             string raw;
-            try
+            if (!StateFile.TryRead(RootFileName, out raw))
             {
-                var path = QuickMovePaths.DataFile(RootFileName);
-                if (!File.Exists(path))
-                {
-                    return entries;
-                }
-
-                raw = File.ReadAllText(path, Encoding.UTF8);
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to read store root filter settings file.", ex);
-                return entries;
+                return false;
             }
 
             foreach (var line in raw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                var entry = ParseEntry(line);
-                if (entry != null)
+                if (line == PartialScanMarker)
                 {
-                    entries.Add(entry);
+                    incomplete = true;
+                    continue;
                 }
+
+                var entry = ParseEntry(line);
+                if (entry == null || string.IsNullOrWhiteSpace(entry.StoreKey) || !entry.HasRootIdentity)
+                {
+                    QuickMoveLog.Write("Invalid store root record. Use Settings to rebuild the baseline.");
+                    return false;
+                }
+
+                entries.Add(entry);
             }
 
-            return entries;
+            return true;
+        }
+
+        public static bool SaveSelection(StoreEnumerationResult scan, HashSet<string> previous, List<string> selected)
+        {
+            var allVisibleSelected = selected.Count == scan.Stores.Count;
+            if (scan.Errors.Count == 0)
+            {
+                // Only a complete scan can establish that a subset became "all".
+                return SaveEnabledStoreKeys(allVisibleSelected ? new List<string>() : selected);
+            }
+
+            var enabled = new HashSet<string>(previous, StringComparer.OrdinalIgnoreCase);
+            if (previous.Count == 0)
+            {
+                if (allVisibleSelected)
+                {
+                    return true;
+                }
+
+                // Leaving "all" mode needs the previously known, currently hidden keys.
+                List<StoreFilterEntry> roots;
+                if (!TryLoadStoreRoots(out roots, out _))
+                {
+                    return false;
+                }
+
+                enabled.UnionWith(roots.Select(root => root.StoreKey));
+            }
+
+            enabled.ExceptWith(scan.Stores.Select(store => store.StoreKey));
+            enabled.UnionWith(selected);
+            return SaveEnabledStoreKeys(enabled);
         }
 
         /// <summary>
@@ -127,18 +116,7 @@ namespace OutlookQuickMove
 
             var settingsText = string.Join(Environment.NewLine, encodedKeys);
 
-            try
-            {
-                var settingsPath = GetSettingsPath();
-                Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
-                File.WriteAllText(settingsPath, settingsText, Encoding.UTF8);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to save store filter settings.", ex);
-                return false;
-            }
+            return StateFile.TryWrite(FilterFileName, settingsText);
         }
 
         /// <summary>
@@ -153,7 +131,7 @@ namespace OutlookQuickMove
 
             lock (RootGate)
             {
-                return WriteStoreEntries(entries);
+                return WriteStoreEntries(entries, incomplete: false);
             }
         }
 
@@ -163,22 +141,7 @@ namespace OutlookQuickMove
         /// </summary>
         public static bool MergeStoreRoots(IEnumerable<StoreCandidate> stores)
         {
-            var entries = ToStoreEntries(stores).ToList();
-            if (entries.Count == 0)
-            {
-                return true;
-            }
-
-            lock (RootGate)
-            {
-                var merged = LoadAllStoreEntries();
-                foreach (var entry in entries)
-                {
-                    MergeEntry(merged, entry);
-                }
-
-                return WriteStoreEntries(merged);
-            }
+            return MergeRoots(ToStoreEntries(stores), partialScan: true);
         }
 
         /// <summary>
@@ -192,12 +155,26 @@ namespace OutlookQuickMove
                 return false;
             }
 
+            return MergeRoots(new[] { entry }, partialScan: false);
+        }
+
+        private static bool MergeRoots(IEnumerable<StoreFilterEntry> entries, bool partialScan)
+        {
             lock (RootGate)
             {
-                var merged = new List<StoreFilterEntry>();
-                merged.AddRange(LoadAllStoreEntries());
-                MergeEntry(merged, entry);
-                return WriteStoreEntries(merged);
+                List<StoreFilterEntry> merged;
+                bool incomplete;
+                if (!TryLoadStoreRoots(out merged, out incomplete))
+                {
+                    return false;
+                }
+
+                foreach (var entry in entries)
+                {
+                    MergeEntry(merged, entry);
+                }
+
+                return WriteStoreEntries(merged, incomplete || partialScan);
             }
         }
 
@@ -253,27 +230,26 @@ namespace OutlookQuickMove
 
             lock (RootGate)
             {
-                var kept = new List<StoreFilterEntry>();
-                var removed = false;
-                foreach (var existing in LoadAllStoreEntries())
+                List<StoreFilterEntry> entries;
+                bool incomplete;
+                if (!TryLoadStoreRoots(out entries, out incomplete))
                 {
-                    if (string.Equals(existing.StoreKey, storeKey, StringComparison.OrdinalIgnoreCase))
-                    {
-                        removed = true;
-                    }
-                    else
-                    {
-                        kept.Add(existing);
-                    }
+                    return false;
                 }
 
-                return removed && WriteStoreEntries(kept);
+                var removed = entries.RemoveAll(e => string.Equals(e.StoreKey, storeKey, StringComparison.OrdinalIgnoreCase));
+                return removed > 0 && WriteStoreEntries(entries, incomplete);
             }
         }
 
-        private static bool WriteStoreEntries(IEnumerable<StoreFilterEntry> entries)
+        private static bool WriteStoreEntries(IEnumerable<StoreFilterEntry> entries, bool incomplete)
         {
             var builder = new StringBuilder();
+            if (incomplete)
+            {
+                builder.Append(PartialScanMarker).Append('\n');
+            }
+
             foreach (var entry in entries)
             {
                 if (entry == null || string.IsNullOrWhiteSpace(entry.StoreKey) || !entry.HasRootIdentity)
@@ -287,18 +263,7 @@ namespace OutlookQuickMove
                     .Append(EncodeKey(entry.RootStoreId)).Append('\n');
             }
 
-            try
-            {
-                var settingsPath = QuickMovePaths.DataFile(RootFileName);
-                Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
-                File.WriteAllText(settingsPath, builder.ToString(), Encoding.UTF8);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to save store root filter settings.", ex);
-                return false;
-            }
+            return StateFile.TryWrite(RootFileName, builder.ToString());
         }
 
         public static bool IsStoreEnabled(string storeKey, HashSet<string> enabledStoreKeys)
@@ -319,29 +284,6 @@ namespace OutlookQuickMove
         private static string EncodeKey(string key)
         {
             return Convert.ToBase64String(Encoding.UTF8.GetBytes(key));
-        }
-
-        private static string LoadRawSettings()
-        {
-            var settingsPath = GetSettingsPath();
-            try
-            {
-                if (File.Exists(settingsPath))
-                {
-                    return File.ReadAllText(settingsPath, Encoding.UTF8);
-                }
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to read store filter settings file.", ex);
-            }
-
-            return string.Empty;
-        }
-
-        private static string GetSettingsPath()
-        {
-            return QuickMovePaths.DataFile(FilterFileName);
         }
 
         private static string DecodeKey(string encodedKey)

@@ -44,13 +44,33 @@ The tab contains these buttons:
 3. The dialog opens with focus in the search box.
 4. Type keywords from the target folder name or path. The folder list filters as you type.
 5. Use the arrow keys to choose a folder, or keep the highlighted result.
-6. Press `Enter`, or click the confirmation button, to move the selected mail items.
+6. Press `Enter`, or click `OK`, to move the selected mail items.
 
 If your Outlook profile has many data files, the first `Quick Move` after restarting Outlook can take longer. The add-in needs to build the folder list. Later openings usually reuse the cache and are faster.
 
 Select `Mark as read before moving` if the selected mail should be marked as read before it is moved.
 
 ![Quick Move dialog and filtered folder results](assets/user-guide/03-quick-move-dialog.png)
+
+### Move conversations
+
+Select individual messages in one or more conversations. Choose a destination and click
+`OK(Conversation)`. Ordinary `OK`, Enter in the search box or list, and double-click still
+move only the selected messages.
+
+Review the destination and source folders. The preview combines selected messages with
+the replies and sent messages Outlook can find. Selecting two messages in one thread
+includes each message once. Copies in different data files remain separate. The Data Files
+filter applies to destinations. Check the preview for mail from other accounts or archives.
+
+Drafts, pending messages, non-mail items and messages already at the destination are skipped.
+Outlook may omit deleted or inaccessible messages. When a conversation is unavailable,
+its readable selected messages can still appear. Cancel leaves the messages and preferences
+unchanged. Choose `Move listed messages` to process only this list. Future replies are unaffected.
+
+The read option applies to every message being moved. If a move fails after the read state
+is saved, that message may remain read. Stop takes effect between steps. Completed moves
+remain in place and share one undo batch, subject to the history limit (default 50 messages).
 
 ## Go to Folder
 

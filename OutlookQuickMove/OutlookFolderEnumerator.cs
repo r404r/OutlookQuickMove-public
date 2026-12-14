@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Runtime.InteropServices;
 using Outlook = Microsoft.Office.Interop.Outlook;
 
 namespace OutlookQuickMove
@@ -27,84 +26,110 @@ namespace OutlookQuickMove
         private static string cachedSignature;
         private static DateTime cachedAtUtc;
 
-        public static FolderEnumerationResult GetMailFolders(Outlook.Application application)
+        public static FolderEnumerationResult GetMailFolders(Outlook.Application application, bool refresh = false)
         {
             var overallStopwatch = Stopwatch.StartNew();
-            var enabledStoreKeys = StoreFilterSettings.LoadEnabledStoreKeys();
-            var signature = BuildSignature(enabledStoreKeys);
-
-            lock (CacheGate)
+            HashSet<string> enabledStoreKeys;
+            if (!StoreFilterSettings.TryLoadEnabledStoreKeys(out enabledStoreKeys))
             {
-                if (cachedResult != null
-                    && string.Equals(cachedSignature, signature, StringComparison.Ordinal)
-                    && DateTime.UtcNow - cachedAtUtc < CacheLifetime)
-                {
-                    LogEnumerationCompleted("memory cache", cachedResult, overallStopwatch);
-                    return cachedResult;
-                }
+                return SettingsReadFailure("Could not read the data-file selection.");
             }
 
-            var diskCacheStopwatch = Stopwatch.StartNew();
-            long diskCacheAgeMs;
-            var cachedFolders = FolderListCacheStore.Load(signature, DiskCacheLifetime, out diskCacheAgeMs);
-            QuickMoveLog.WriteVerbose("folder enumeration disk cache checked: folders=" + cachedFolders.Count
-                + ", ageMs=" + diskCacheAgeMs
-                + ", elapsedMs=" + diskCacheStopwatch.ElapsedMilliseconds + ".");
-
-            FolderEnumerationResult result;
-            string source;
-            if (cachedFolders.Count > 0)
+            var signature = BuildSignature(enabledStoreKeys);
+            StoreEnumerationResult scan = null;
+            if (refresh)
             {
-                source = "disk cache";
-                result = new FolderEnumerationResult(cachedFolders, new FolderEnumerationWarnings());
+                scan = RefreshStoreRoots(application);
+                InvalidateCache();
             }
             else
             {
-                var savedStoreEntries = StoreFilterSettings.LoadEnabledStoreEntries(enabledStoreKeys);
-                StoreEnumerationResult bootstrapResult = null;
-
-                // Bootstrap ONLY when no root baseline exists at all (fresh install, or an old build
-                // that never wrote roots). A non-empty baseline that the current enable filter simply
-                // doesn't match must NOT trigger a full session.Stores scan — that would reintroduce
-                // the resource-heavy bind on the hot path. In that case return an empty list; the
-                // user can rebuild via Refresh / Settings.
-                if (savedStoreEntries.Count == 0 && !StoreFilterSettings.HasAnyStoreRoots())
+                lock (CacheGate)
                 {
-                    QuickMoveLog.Write("no saved store roots; bootstrapping the baseline from a one-time store scan.");
-                    bootstrapResult = RefreshStoreRoots(application);
-                    savedStoreEntries = StoreFilterSettings.LoadEnabledStoreEntries(enabledStoreKeys);
+                    if (cachedResult != null
+                        && string.Equals(cachedSignature, signature, StringComparison.Ordinal)
+                        && DateTime.UtcNow - cachedAtUtc < CacheLifetime)
+                    {
+                        LogEnumerationCompleted("memory cache", cachedResult, overallStopwatch);
+                        return cachedResult;
+                    }
                 }
 
-                if (savedStoreEntries.Count > 0)
+                var diskCacheStopwatch = Stopwatch.StartNew();
+                long diskCacheAgeMs;
+                var cachedFolders = FolderListCacheStore.Load(signature, DiskCacheLifetime, out diskCacheAgeMs);
+                QuickMoveLog.WriteVerbose("folder enumeration disk cache checked: folders=" + cachedFolders.Count
+                    + ", ageMs=" + diskCacheAgeMs
+                    + ", elapsedMs=" + diskCacheStopwatch.ElapsedMilliseconds + ".");
+                if (cachedFolders.Count > 0)
                 {
-                    source = "saved root identities";
-                    result = GetMailFoldersFromSavedStores(application, savedStoreEntries);
-                }
-                else
-                {
-                    // Either no stores at all, or the enable filter matches none of the saved roots.
-                    // Do not full-scan here; surface any bootstrap errors and let the user Refresh.
-                    source = "no matching stores";
-                    QuickMoveLog.Write("no folders enumerated: the enabled-store filter matched no saved roots (press Refresh to rebuild).");
-                    var warnings = new FolderEnumerationWarnings();
-                    AddStoreEnumerationErrors(warnings, bootstrapResult);
-                    result = new FolderEnumerationResult(new List<FolderCandidate>(), warnings);
+                    return CacheResult(signature, "disk cache",
+                        new FolderEnumerationResult(cachedFolders, new FolderEnumerationWarnings()), overallStopwatch);
                 }
             }
 
-            if (cachedFolders.Count == 0 && result.Folders.Count > 0 && result.Warnings.Count == 0)
+            List<StoreFilterEntry> roots;
+            bool incomplete;
+            if (!StoreFilterSettings.TryLoadStoreRoots(out roots, out incomplete))
+            {
+                return SettingsReadFailure("Could not read the saved data-file roots.", scan);
+            }
+
+            // Check the complete baseline before filtering. A Refresh already performed its
+            // single allowed scan, even when none of the stores were readable.
+            if (scan == null && roots.Count == 0)
+            {
+                QuickMoveLog.Write("no saved store roots; bootstrapping the baseline from a one-time store scan.");
+                scan = RefreshStoreRoots(application);
+                if (!StoreFilterSettings.TryLoadStoreRoots(out roots, out incomplete))
+                {
+                    return SettingsReadFailure("Could not read the saved data-file roots.", scan);
+                }
+            }
+
+            var enabledRoots = roots.Where(r => StoreFilterSettings.IsStoreEnabled(r.StoreKey, enabledStoreKeys)).ToList();
+            var source = enabledRoots.Count > 0 ? "saved root identities" : "no matching stores";
+            var result = enabledRoots.Count > 0
+                ? GetMailFoldersFromSavedStores(application, enabledRoots)
+                : new FolderEnumerationResult(new List<FolderCandidate>(), new FolderEnumerationWarnings());
+
+            // Combine warnings before publishing either cache. Keep warnings with the short
+            // in-memory result, but never serialize an incomplete result as a clean disk hit.
+            AddStoreEnumerationErrors(result.Warnings, scan);
+            if (incomplete && scan == null)
+            {
+                result.Warnings.Add(FolderWarningKind.StoreUnreadable,
+                    "The last data-file scan was incomplete. Press Refresh to retry.");
+            }
+
+            if (result.Folders.Count > 0 && result.Warnings.Count == 0)
             {
                 var saveStopwatch = Stopwatch.StartNew();
                 FolderListCacheStore.Save(signature, result.Folders);
                 QuickMoveLog.WriteVerbose("folder enumeration disk cache save completed: folders=" + result.Folders.Count
                     + ", elapsedMs=" + saveStopwatch.ElapsedMilliseconds + ".");
             }
-            else if (cachedFolders.Count == 0 && result.Folders.Count > 0)
+            else if (result.Folders.Count > 0)
             {
                 QuickMoveLog.WriteVerbose("folder enumeration disk cache save skipped: folders=" + result.Folders.Count
                     + ", warnings=" + result.Warnings.Count + ".");
             }
 
+            return CacheResult(signature, source, result, overallStopwatch);
+        }
+
+        private static FolderEnumerationResult SettingsReadFailure(string message, StoreEnumerationResult scan = null)
+        {
+            // Never cache this failure. Retry as soon as the settings file becomes readable.
+            var warnings = new FolderEnumerationWarnings();
+            AddStoreEnumerationErrors(warnings, scan);
+            warnings.Add(FolderWarningKind.StoreUnreadable, message);
+            return new FolderEnumerationResult(new List<FolderCandidate>(), warnings);
+        }
+
+        private static FolderEnumerationResult CacheResult(string signature, string source,
+            FolderEnumerationResult result, Stopwatch overallStopwatch)
+        {
             lock (CacheGate)
             {
                 cachedResult = result;
@@ -165,7 +190,7 @@ namespace OutlookQuickMove
 
                         // Strict prune: only when the store is definitively gone, never on transient
                         // or resource errors (which would wipe the baseline during a resource storm).
-                        if (IsNotFound(ex))
+                        if (ComUtil.IsMapiNotFound(ex))
                         {
                             QuickMoveLog.Write("pruning stale store root (not found): store='" + storeName + "'.");
                             StoreFilterSettings.RemoveStoreRoot(entry.StoreKey);
@@ -271,12 +296,6 @@ namespace OutlookQuickMove
             }
         }
 
-        private static bool IsNotFound(Exception ex)
-        {
-            var com = ex as COMException;
-            return com != null && unchecked((uint)com.ErrorCode) == 0x8004010Fu; // MAPI_E_NOT_FOUND
-        }
-
         /// <summary>
         /// Drops the cached folder list so the next request re-enumerates. Call after anything that
         /// can change the available folders or the data-file selection (e.g. saving Settings).
@@ -347,18 +366,6 @@ namespace OutlookQuickMove
             {
                 session = application.Session;
                 stores = session.Stores;
-            }
-            catch (Exception ex)
-            {
-                errors.Add("Could not read Outlook stores.");
-                QuickMoveLog.Write("failed to read Outlook stores.", ex);
-                ComUtil.FinalRelease(stores);
-                ComUtil.FinalRelease(session);
-                return new StoreEnumerationResult(storesList, errors);
-            }
-
-            try
-            {
                 int count = stores.Count;
                 for (int i = 1; i <= count; i++)
                 {
@@ -385,9 +392,15 @@ namespace OutlookQuickMove
                     }
                 }
             }
+            catch (Exception ex)
+            {
+                errors.Add("Could not read Outlook stores.");
+                QuickMoveLog.Write("failed to read Outlook stores.", ex);
+            }
             finally
             {
-                ComUtil.FinalRelease(stores);
+                // Session.Stores may return the tracker's RCW. Release only our acquisition.
+                ComUtil.Release(stores);
                 ComUtil.FinalRelease(session);
                 ReclaimComResources();
             }

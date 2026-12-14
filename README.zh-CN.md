@@ -48,6 +48,9 @@ ClickOnce 清单签名默认 **关闭**（`SignManifests` 为 `false`），仓�
 
 ## 安装
 
+使用签名安装包时，请从 [Releases](https://github.com/r404r/OutlookQuickMove-public/releases/latest)
+下载完整压缩包，解压后退出 Outlook，运行 `setup.exe`。以下说明适用于自行构建的版本。
+
 请先构建项目，让 `.vsto` 部署清单出现在输出目录中。
 
 Debug 构建清单：
@@ -88,6 +91,11 @@ $vstoUri = ([System.Uri](Get-Item -LiteralPath $vsto).FullName).AbsoluteUri
 
 在 Quick Move 对话框中，输入文字筛选文件夹，使用 `Up` / `Down` 切换高亮候选项，
 按 `Enter` 确认。
+
+点击 `OK(Conversation)` 可预览选中邮件和 Outlook 能找到的其他会话成员，包括已发送邮件。
+请核对来源文件夹、跨数据文件的邮件和撤销上限，再点击 `Move listed messages`。
+即使选中同一会话的多封邮件，每封邮件也只移动一次。后续回复不受影响。
+详见[使用指南](docs/USER_GUIDE.zh-CN.md#连同会话一起移动)。
 
 ## 跳转到文件夹
 

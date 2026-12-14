@@ -17,6 +17,7 @@ namespace OutlookQuickMove
         private readonly ListBox listFolders;
         private readonly CheckBox checkMarkAsRead;
         private readonly Button buttonOk;
+        private readonly Button buttonConversation;
         private readonly Button buttonRefresh;
         private static readonly Size ActionButtonSize = new Size(104, 32);
 
@@ -138,6 +139,17 @@ namespace OutlookQuickMove
                 Padding = new Padding(0)
             };
             buttonPanel.Controls.Add(buttonCancel);
+            if (this.options.AllowConversation)
+            {
+                buttonConversation = new Button
+                {
+                    AutoSize = true, MinimumSize = ActionButtonSize, Enabled = false,
+                    Margin = buttonOk.Margin, Padding = new Padding(8, 0, 8, 0),
+                    Text = "OK(Conversation)"
+                };
+                buttonConversation.Click += delegate { ConfirmSelection(true); };
+                buttonPanel.Controls.Add(buttonConversation);
+            }
             buttonPanel.Controls.Add(buttonOk);
 
             layout.Controls.Add(searchPanel, 0, 0);
@@ -158,6 +170,8 @@ namespace OutlookQuickMove
             ApplyFilter();
         }
 
+        public bool IncludeConversation { get; private set; }
+        public string SelectedFolderPath { get; private set; }
         public string SelectedFolderEntryId { get; private set; }
 
         public string SelectedFolderStoreId { get; private set; }
@@ -244,7 +258,8 @@ namespace OutlookQuickMove
 
         private void UpdateOkState()
         {
-            buttonOk.Enabled = listFolders.SelectedItem is FolderCandidate;
+            buttonOk.Enabled = (refreshFolders == null || buttonRefresh.Enabled) && listFolders.SelectedItem is FolderCandidate;
+            if (buttonConversation != null) buttonConversation.Enabled = buttonOk.Enabled;
         }
 
         private void RefreshFolderList()
@@ -256,7 +271,7 @@ namespace OutlookQuickMove
 
             var selectedKey = GetSelectedFolderKey();
             buttonRefresh.Enabled = false;
-            buttonOk.Enabled = false;
+            UpdateOkState();
             try
             {
                 FolderEnumerationResult refreshed;
@@ -286,6 +301,7 @@ namespace OutlookQuickMove
             finally
             {
                 buttonRefresh.Enabled = true;
+                UpdateOkState();
                 textSearch.Focus();
             }
         }
@@ -358,28 +374,13 @@ namespace OutlookQuickMove
             listFolders.SelectedIndex = nextIndex;
         }
 
-        private void ConfirmSelection()
+        private void ConfirmSelection(bool includeConversation = false)
         {
             var candidate = listFolders.SelectedItem as FolderCandidate;
-            if (candidate == null)
-            {
-                return;
-            }
+            if (candidate == null || !buttonOk.Enabled) return;
 
-            // Remember the checkbox state so it is restored next time, even after an
-            // Outlook restart. Persisted on confirm so it reflects the last move the user made.
-            if (options.ShowMarkAsRead)
-            {
-                MarkAsReadSetting.Save(checkMarkAsRead.Checked);
-            }
-
-            // Record this selection so the folder rises in the frequent-targets ordering. Go to
-            // Folder reuses that ordering read-only, so it never records (keeps move data clean).
-            if (options.RecordFrequentUse)
-            {
-                FrequentTargetStore.RecordUse(candidate.StoreId, candidate.EntryId, candidate.DisplayPath);
-            }
-
+            IncludeConversation = includeConversation && options.AllowConversation;
+            SelectedFolderPath = candidate.DisplayPath;
             SelectedFolderEntryId = candidate.EntryId;
             SelectedFolderStoreId = candidate.StoreId;
             DialogResult = DialogResult.OK;

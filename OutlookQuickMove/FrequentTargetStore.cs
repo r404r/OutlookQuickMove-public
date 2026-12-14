@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 
@@ -28,43 +27,14 @@ namespace OutlookQuickMove
         private const string ListFileName = "frequent-targets.txt";
         private const string MaxFileName = "frequent-targets-max.txt";
 
-        public static int GetMaxCount()
+        public static bool TryGetMaxCount(out int count)
         {
-            try
-            {
-                var path = QuickMovePaths.DataFile(MaxFileName);
-                if (File.Exists(path))
-                {
-                    var raw = File.ReadAllText(path, Encoding.UTF8).Trim();
-                    if (int.TryParse(raw, out var value))
-                    {
-                        return Clamp(value);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to read frequent-target cap.", ex);
-            }
-
-            return DefaultMaxCount;
+            return StateFile.TryReadCap(MaxFileName, DefaultMaxCount, MaxAllowedCount, out count);
         }
 
         public static bool SaveMaxCount(int maxCount)
         {
-            var clamped = Clamp(maxCount);
-            try
-            {
-                var path = QuickMovePaths.DataFile(MaxFileName);
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, clamped.ToString(), Encoding.UTF8);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to save frequent-target cap.", ex);
-                return false;
-            }
+            return StateFile.TryWrite(MaxFileName, Math.Max(0, Math.Min(maxCount, MaxAllowedCount)).ToString());
         }
 
         /// <summary>
@@ -73,7 +43,8 @@ namespace OutlookQuickMove
         /// </summary>
         public static List<FrequentTarget> LoadAll()
         {
-            return SortAndTrim(LoadList(), GetMaxCount());
+            int cap;
+            return TryGetMaxCount(out cap) && cap > 0 ? LoadHistory().Take(cap).ToList() : new List<FrequentTarget>();
         }
 
         /// <summary>
@@ -82,7 +53,9 @@ namespace OutlookQuickMove
         /// </summary>
         public static List<FrequentTarget> LoadHistory()
         {
-            return SortAndTrim(LoadList(), HistoryHardCap);
+            List<FrequentTarget> history;
+            TryLoadHistory(out history);
+            return history;
         }
 
         /// <summary>
@@ -98,13 +71,13 @@ namespace OutlookQuickMove
                 return;
             }
 
-            if (GetMaxCount() <= 0)
+            int cap;
+            List<FrequentTarget> list;
+            if (!TryGetMaxCount(out cap) || cap == 0 || !TryLoadHistory(out list))
             {
-                // Feature disabled: stop recording, but keep any existing history.
                 return;
             }
 
-            var list = LoadList();
             var key = FrequentTarget.BuildKey(storeId, entryId);
             var existing = list.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase));
             if (existing != null)
@@ -135,16 +108,6 @@ namespace OutlookQuickMove
             return SaveList(SortAndTrim(list, HistoryHardCap));
         }
 
-        private static int Clamp(int value)
-        {
-            if (value < 0)
-            {
-                return 0;
-            }
-
-            return value > MaxAllowedCount ? MaxAllowedCount : value;
-        }
-
         private static List<FrequentTarget> SortAndTrim(List<FrequentTarget> list, int max)
         {
             var ordered = list
@@ -161,36 +124,12 @@ namespace OutlookQuickMove
             return ordered;
         }
 
-        private static List<FrequentTarget> LoadList()
+        public static bool TryLoadHistory(out List<FrequentTarget> history)
         {
-            var list = new List<FrequentTarget>();
-            string raw;
-            try
-            {
-                var path = QuickMovePaths.DataFile(ListFileName);
-                if (!File.Exists(path))
-                {
-                    return list;
-                }
-
-                raw = File.ReadAllText(path, Encoding.UTF8);
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to read frequent targets.", ex);
-                return list;
-            }
-
-            foreach (var line in raw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var parsed = ParseLine(line);
-                if (parsed != null)
-                {
-                    list.Add(parsed);
-                }
-            }
-
-            return list;
+            List<FrequentTarget> records;
+            var ok = StateFile.TryReadRecords(ListFileName, ParseLine, out records);
+            history = SortAndTrim(records, HistoryHardCap);
+            return ok;
         }
 
         private static FrequentTarget ParseLine(string line)
@@ -240,10 +179,7 @@ namespace OutlookQuickMove
                         .Append('\n');
                 }
 
-                var path = QuickMovePaths.DataFile(ListFileName);
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, builder.ToString(), Encoding.UTF8);
-                return true;
+                return StateFile.TryWrite(ListFileName, builder.ToString());
             }
             catch (Exception ex)
             {
@@ -259,14 +195,7 @@ namespace OutlookQuickMove
 
         private static string Decode(string value)
         {
-            try
-            {
-                return Encoding.UTF8.GetString(Convert.FromBase64String(value));
-            }
-            catch (FormatException)
-            {
-                return string.Empty;
-            }
+            return Encoding.UTF8.GetString(Convert.FromBase64String(value));
         }
     }
 }

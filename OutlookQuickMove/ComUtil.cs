@@ -10,6 +10,13 @@ namespace OutlookQuickMove
     /// </summary>
     internal static class ComUtil
     {
+        // Only this HRESULT warrants pruning a saved root or a moved item's undo record.
+        public static bool IsMapiNotFound(Exception ex)
+        {
+            var com = ex as COMException;
+            return com != null && unchecked((uint)com.ErrorCode) == 0x8004010Fu; // MAPI_E_NOT_FOUND
+        }
+
         public static void Release(object comObject)
         {
             if (comObject == null)

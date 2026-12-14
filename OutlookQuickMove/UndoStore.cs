@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
 
@@ -23,55 +22,28 @@ namespace OutlookQuickMove
         private const string ListFileName = "undo-history.txt";
         private const string MaxFileName = "undo-max.txt";
 
-        public static int GetMaxCount()
+        public static bool TryGetMaxCount(out int count)
         {
-            try
-            {
-                var path = QuickMovePaths.DataFile(MaxFileName);
-                if (File.Exists(path))
-                {
-                    var raw = File.ReadAllText(path, Encoding.UTF8).Trim();
-                    if (int.TryParse(raw, out var value))
-                    {
-                        return Clamp(value);
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to read undo-history cap.", ex);
-            }
-
-            return DefaultMaxCount;
+            return StateFile.TryReadCap(MaxFileName, DefaultMaxCount, MaxAllowedCount, out count);
         }
 
         public static bool SaveMaxCount(int maxCount)
         {
-            var clamped = Clamp(maxCount);
-            try
-            {
-                var path = QuickMovePaths.DataFile(MaxFileName);
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, clamped.ToString(), Encoding.UTF8);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to save undo-history cap.", ex);
-                return false;
-            }
+            return StateFile.TryWrite(MaxFileName, Math.Max(0, Math.Min(maxCount, MaxAllowedCount)).ToString());
         }
 
         /// <summary>The full stored history, newest first. Drives the Undo dialog.</summary>
         public static List<UndoEntry> LoadAll()
         {
-            return SortAndTrim(LoadList(), MaxAllowedCount);
+            List<UndoEntry> history;
+            TryLoadHistory(out history);
+            return history;
         }
 
         /// <summary>Whether any undo history exists. Drives the ribbon button's enabled state.</summary>
         public static bool HasAny()
         {
-            return LoadList().Count > 0;
+            return LoadAll().Count > 0;
         }
 
         /// <summary>
@@ -79,28 +51,33 @@ namespace OutlookQuickMove
         /// current cap (oldest evicted). No-op when the feature is off (cap 0) or nothing has the
         /// identity needed to undo; existing history is preserved either way.
         /// </summary>
-        public static void Append(IEnumerable<UndoEntry> entries)
+        public static bool Append(IEnumerable<UndoEntry> entries)
         {
-            if (entries == null)
-            {
-                return;
-            }
-
-            var toAdd = entries.Where(e => e != null && e.HasUndoIdentity).ToList();
+            var toAdd = (entries ?? Enumerable.Empty<UndoEntry>()).Where(e => e != null && e.HasUndoIdentity).ToList();
             if (toAdd.Count == 0)
             {
-                return;
+                return true;
             }
 
-            if (GetMaxCount() <= 0)
+            int cap;
+            List<UndoEntry> history;
+            if (!TryGetMaxCount(out cap))
             {
-                // Feature disabled: stop recording, but keep any existing history.
-                return;
+                return false;
             }
 
-            var list = LoadList();
-            list.AddRange(toAdd);
-            SaveList(SortAndTrim(list, GetMaxCount()));
+            if (cap == 0)
+            {
+                return true;
+            }
+
+            if (!TryLoadHistory(out history))
+            {
+                return false;
+            }
+
+            history.AddRange(toAdd);
+            return SaveList(SortAndTrim(history, cap));
         }
 
         /// <summary>
@@ -112,16 +89,6 @@ namespace OutlookQuickMove
         {
             var list = entries == null ? new List<UndoEntry>() : entries.ToList();
             return SaveList(SortAndTrim(list, MaxAllowedCount));
-        }
-
-        private static int Clamp(int value)
-        {
-            if (value < 0)
-            {
-                return 0;
-            }
-
-            return value > MaxAllowedCount ? MaxAllowedCount : value;
         }
 
         private static List<UndoEntry> SortAndTrim(List<UndoEntry> list, int max)
@@ -139,36 +106,12 @@ namespace OutlookQuickMove
             return ordered;
         }
 
-        private static List<UndoEntry> LoadList()
+        public static bool TryLoadHistory(out List<UndoEntry> history)
         {
-            var list = new List<UndoEntry>();
-            string raw;
-            try
-            {
-                var path = QuickMovePaths.DataFile(ListFileName);
-                if (!File.Exists(path))
-                {
-                    return list;
-                }
-
-                raw = File.ReadAllText(path, Encoding.UTF8);
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to read undo history.", ex);
-                return list;
-            }
-
-            foreach (var line in raw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                var parsed = ParseLine(line);
-                if (parsed != null)
-                {
-                    list.Add(parsed);
-                }
-            }
-
-            return list;
+            List<UndoEntry> records;
+            var ok = StateFile.TryReadRecords(ListFileName, ParseLine, out records);
+            history = SortAndTrim(records, MaxAllowedCount);
+            return ok;
         }
 
         private static UndoEntry ParseLine(string line)
@@ -181,7 +124,8 @@ namespace OutlookQuickMove
                     return null;
                 }
 
-                if (!long.TryParse(fields[0], out var ticks) || !int.TryParse(fields[1], out var unread))
+                if (!long.TryParse(fields[0], out var ticks) || !int.TryParse(fields[1], out var unread)
+                    || unread < -1 || unread > 1)
                 {
                     return null;
                 }
@@ -208,7 +152,7 @@ namespace OutlookQuickMove
                     sourceStoreId,
                     sourcePath,
                     targetPath,
-                    unread != 0,
+                    unread == -1 ? (bool?)null : unread == 1,
                     subject,
                     batchId);
             }
@@ -227,7 +171,7 @@ namespace OutlookQuickMove
                 foreach (var entry in list)
                 {
                     builder.Append(entry.MovedAtUtc.Ticks).Append('\t')
-                        .Append(entry.OriginalUnRead ? 1 : 0).Append('\t')
+                        .Append(entry.OriginalUnRead.HasValue ? (entry.OriginalUnRead.Value ? 1 : 0) : -1).Append('\t')
                         .Append(Encode(entry.MovedEntryId)).Append('\t')
                         .Append(Encode(entry.MovedStoreId)).Append('\t')
                         .Append(Encode(entry.SourceFolderEntryId)).Append('\t')
@@ -239,10 +183,7 @@ namespace OutlookQuickMove
                         .Append('\n');
                 }
 
-                var path = QuickMovePaths.DataFile(ListFileName);
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, builder.ToString(), Encoding.UTF8);
-                return true;
+                return StateFile.TryWrite(ListFileName, builder.ToString());
             }
             catch (Exception ex)
             {
@@ -258,14 +199,7 @@ namespace OutlookQuickMove
 
         private static string Decode(string value)
         {
-            try
-            {
-                return Encoding.UTF8.GetString(Convert.FromBase64String(value));
-            }
-            catch (FormatException)
-            {
-                return string.Empty;
-            }
+            return Encoding.UTF8.GetString(Convert.FromBase64String(value));
         }
     }
 }

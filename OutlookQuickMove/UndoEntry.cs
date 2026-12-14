@@ -21,7 +21,7 @@ namespace OutlookQuickMove
             string sourceFolderStoreId,
             string sourceFolderPath,
             string targetFolderPath,
-            bool originalUnRead,
+            bool? originalUnRead,
             string subject,
             string batchId)
         {
@@ -51,7 +51,7 @@ namespace OutlookQuickMove
 
         public string TargetFolderPath { get; }
 
-        public bool OriginalUnRead { get; }
+        public bool? OriginalUnRead { get; }
 
         public string Subject { get; }
 

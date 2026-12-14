@@ -24,13 +24,15 @@ namespace OutlookQuickMove
         /// <summary>Whether confirming records the folder into the Quick Move frequent-targets.</summary>
         public bool RecordFrequentUse { get; private set; }
 
-        /// <summary>Options for the Quick Move dialog (unchanged existing behavior).</summary>
+        public bool AllowConversation { get; private set; }
+
         public static FolderPickerOptions ForQuickMove()
         {
             return new FolderPickerOptions
             {
                 Title = "Quick Move",
                 ConfirmButtonText = "OK",
+                AllowConversation = true,
                 ShowMarkAsRead = true,
                 RecordFrequentUse = true
             };

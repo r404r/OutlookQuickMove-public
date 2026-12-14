@@ -108,7 +108,6 @@ namespace OutlookQuickMove
 
             try
             {
-                var path = GetCachePath();
                 var builder = new StringBuilder();
                 builder.AppendLine(Version);
                 builder.AppendLine(Encode(signature));
@@ -122,7 +121,10 @@ namespace OutlookQuickMove
 
                 lock (Gate)
                 {
-                    WriteAllTextAtomically(path, builder.ToString());
+                    if (!StateFile.TryWrite(CacheFileName, builder.ToString()))
+                    {
+                        return;
+                    }
                 }
 
                 QuickMoveLog.WriteVerbose("saved " + folders.Count + " folder candidate(s) to disk cache.");
@@ -183,42 +185,6 @@ namespace OutlookQuickMove
         private static string GetCachePath()
         {
             return QuickMovePaths.DataFile(CacheFileName);
-        }
-
-        private static void WriteAllTextAtomically(string path, string content)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            var tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.WriteAllText(tempPath, content, Encoding.UTF8);
-                if (File.Exists(path))
-                {
-                    File.Replace(tempPath, path, null);
-                }
-                else
-                {
-                    File.Move(tempPath, path);
-                }
-            }
-            finally
-            {
-                TryDelete(tempPath);
-            }
-        }
-
-        private static void TryDelete(string path)
-        {
-            try
-            {
-                if (!string.IsNullOrEmpty(path) && File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch
-            {
-            }
         }
 
         private static string Encode(string value)

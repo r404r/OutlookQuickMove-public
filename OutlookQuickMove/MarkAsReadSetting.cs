@@ -1,6 +1,4 @@
 using System;
-using System.IO;
-using System.Text;
 
 namespace OutlookQuickMove
 {
@@ -15,36 +13,19 @@ namespace OutlookQuickMove
 
         public static bool Load()
         {
-            try
+            string raw;
+            if (!StateFile.TryRead(FileName, out raw))
             {
-                var path = QuickMovePaths.DataFile(FileName);
-                if (File.Exists(path))
-                {
-                    var raw = File.ReadAllText(path, Encoding.UTF8).Trim();
-                    return string.Equals(raw, "1", StringComparison.Ordinal)
-                        || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
-                }
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to read mark-as-read preference.", ex);
+                return false;
             }
 
-            return false;
+            raw = raw.Trim();
+            return raw == "1" || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase);
         }
 
         public static void Save(bool markAsRead)
         {
-            try
-            {
-                var path = QuickMovePaths.DataFile(FileName);
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, markAsRead ? "1" : "0", Encoding.UTF8);
-            }
-            catch (Exception ex)
-            {
-                QuickMoveLog.Write("Failed to save mark-as-read preference.", ex);
-            }
+            StateFile.TryWrite(FileName, markAsRead ? "1" : "0");
         }
     }
 }
