@@ -83,6 +83,7 @@ jobs:
             "/p:ManifestCertificateThumbprint=$($cert.Thumbprint)"
             "/p:ApplicationVersion=$($env:TAG.Substring(1))"
             "/p:PublishDir=$output\"
+            "/p:PublishUrl=$output\"
             '/p:TargetCulture=en'
             '/p:MapFileExtensions=true'
             '/p:DebugSymbols=false'
