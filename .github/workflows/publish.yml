@@ -24,19 +24,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
-    if: github.ref == 'refs/heads/main'
+  rehearse:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'rehearse'
     runs-on: windows-2022
     timeout-minutes: 10
     permissions:
       actions: read
       contents: read
-    outputs:
-      commit: ${{ steps.revision.outputs.commit }}
-      release: ${{ steps.download.outputs.release }}
-      asset: ${{ steps.download.outputs.asset }}
     steps:
-      - name: Check the tag build
+      - &check-tag
+        name: Check the tag build
         id: revision
         shell: pwsh
         env:
@@ -54,21 +51,18 @@ jobs:
           "commit=$commit" >> $env:GITHUB_OUTPUT
 
       - name: Check out the verified source for a dry run
-        if: inputs.mode == 'rehearse'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.revision.outputs.commit }}
           persist-credentials: false
 
       - name: Select Visual Studio 2022
-        if: inputs.mode == 'rehearse'
         uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3
         with:
           vs-version: '[17.0,18.0)'
           msbuild-architecture: x86
 
       - name: Build and package with a disposable test certificate
-        if: inputs.mode == 'rehearse'
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}
@@ -97,30 +91,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Pop-Location
 
-      - name: Download the approved archive
-        id: download
-        if: inputs.mode == 'publish-draft'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          SHA256: ${{ inputs.sha256 }}
-        run: |
-          if ($env:SHA256 -notmatch '^[a-f0-9]{64}$') { throw 'Invalid SHA-256.' }
-          $repo = $env:GITHUB_REPOSITORY
-          $draft = gh release view $env:TAG --repo $repo --json isDraft,tagName,assets,body,databaseId | ConvertFrom-Json
-          $filename = 'OutlookQuickMove-' + $env:TAG.Substring(1) + '.7z'
-          if ($LASTEXITCODE -or !$draft.isDraft -or $draft.tagName -cne $env:TAG -or
-              $draft.assets.Count -ne 1 -or $draft.assets[0].name -cne $filename -or
-              $draft.assets[0].digest -ne "sha256:$env:SHA256" -or $draft.body -notmatch $env:SHA256) {
-            throw 'Expected a draft with one approved archive and the digest in its notes.'
-          }
-          gh release download $env:TAG --repo $repo --pattern $filename --output installer.7z
-          if ($LASTEXITCODE -or (Get-FileHash installer.7z).Hash -ne $env:SHA256) { throw 'Archive mismatch.' }
-          "release=$($draft.databaseId)" >> $env:GITHUB_OUTPUT
-          "asset=$($draft.assets[0].apiUrl.Split('/')[-1])" >> $env:GITHUB_OUTPUT
-
-      - name: Verify ClickOnce files, signer identity and privacy
+      - &check-files
+        name: Verify ClickOnce files, signer identity and privacy
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}
@@ -166,6 +138,44 @@ jobs:
           if ((Get-FileHash $deployment).Hash -ne (Get-FileHash "$dir\$deployment").Hash) {
             throw 'Deployment manifests do not match.'
           }
+
+  verify:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'publish-draft'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      # GitHub hides unpublished drafts from read-only tokens. Never check out or run tag code here.
+      contents: write
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
+      release: ${{ steps.download.outputs.release }}
+      asset: ${{ steps.download.outputs.asset }}
+    steps:
+      - *check-tag
+      - name: Download the approved archive
+        id: download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          if ($env:SHA256 -notmatch '^[a-f0-9]{64}$') { throw 'Invalid SHA-256.' }
+          $repo = $env:GITHUB_REPOSITORY
+          $draft = gh release view $env:TAG --repo $repo --json isDraft,tagName,assets,body,databaseId | ConvertFrom-Json
+          $filename = 'OutlookQuickMove-' + $env:TAG.Substring(1) + '.7z'
+          if ($LASTEXITCODE -or !$draft.isDraft -or $draft.tagName -cne $env:TAG -or
+              $draft.assets.Count -ne 1 -or $draft.assets[0].name -cne $filename -or
+              $draft.assets[0].digest -ne "sha256:$env:SHA256" -or $draft.body -notmatch $env:SHA256) {
+            throw 'Expected a draft with one approved archive and the digest in its notes.'
+          }
+          gh release download $env:TAG --repo $repo --pattern $filename --output installer.7z
+          if ($LASTEXITCODE -or (Get-FileHash installer.7z).Hash -ne $env:SHA256) { throw 'Archive mismatch.' }
+          "release=$($draft.databaseId)" >> $env:GITHUB_OUTPUT
+          "asset=$($draft.assets[0].apiUrl.Split('/')[-1])" >> $env:GITHUB_OUTPUT
+
+      - *check-files
 
   publish:
     needs: verify
