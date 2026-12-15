@@ -19,7 +19,7 @@ namespace OutlookQuickMove
 
         private ConversationPreviewForm(ConversationPlan plan, int? undoCap)
         {
-            Text = "Quick Move — Conversation preview";
+            Text = plan.BySubject ? "Quick Move — Subject preview" : "Quick Move — Conversation preview";
             Font = SystemFonts.MessageBoxFont;
             AutoScaleMode = AutoScaleMode.Font;
             StartPosition = FormStartPosition.CenterScreen;
@@ -68,7 +68,8 @@ namespace OutlookQuickMove
                 list.Groups.Add(section);
                 foreach (var item in group)
                 {
-                    var row = new ListViewItem(item.Selected ? "Selection" : "Conversation", section);
+                    var reason = item.Selected ? "Selection" : plan.BySubject ? "Subject" : "Conversation";
+                    var row = new ListViewItem(reason, section);
                     row.SubItems.Add(item.Subject);
                     row.ToolTipText = path + Environment.NewLine + item.Subject;
                     list.Items.Add(row);

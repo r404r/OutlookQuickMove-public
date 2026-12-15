@@ -10,7 +10,8 @@ namespace OutlookQuickMove
     {
         public string EntryId { get; private set; }
         public string StoreId { get; private set; }
-        public bool IncludeConversation { get; private set; }
+        public MoveScope Scope { get; private set; }
+        public bool IgnoreSubjectPrefixes { get; private set; }
         public bool MarkAsRead { get; private set; }
         public FolderEnumerationWarnings Warnings { get; private set; }
 
@@ -46,13 +47,14 @@ namespace OutlookQuickMove
 
                 var choice = new FolderChoice
                 {
-                    IncludeConversation = options.AllowConversation && form.IncludeConversation,
+                    Scope = options.AllowExpandedMoves ? form.Scope : MoveScope.Selected,
+                    IgnoreSubjectPrefixes = form.Scope == MoveScope.Subject && form.IgnoreSubjectPrefixes,
                     EntryId = form.SelectedFolderEntryId,
                     StoreId = form.SelectedFolderStoreId,
                     MarkAsRead = options.ShowMarkAsRead && form.MarkAsReadBeforeMoving,
                     Warnings = form.FolderWarnings
                 };
-                if (!choice.IncludeConversation)
+                if (choice.Scope == MoveScope.Selected)
                 {
                     choice.Remember(options, form.SelectedFolderPath);
                 }
@@ -60,7 +62,7 @@ namespace OutlookQuickMove
             }
         }
 
-        // Conversation mode defers both writes until the user approves the preview.
+        // Both expanded modes defer writes until the user approves the preview.
         public void Remember(FolderPickerOptions options, string path)
         {
             if (options.ShowMarkAsRead) MarkAsReadSetting.Save(MarkAsRead);

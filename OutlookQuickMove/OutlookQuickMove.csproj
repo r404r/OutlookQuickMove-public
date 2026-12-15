@@ -248,6 +248,7 @@
     <Compile Include="ConversationPreviewForm.cs" />
     <Compile Include="ConversationPlan.cs" />
     <Compile Include="ConversationPlanner.cs" />
+    <Compile Include="SubjectMatch.cs" />
     <Compile Include="MoveBatch.cs" />
     <Compile Include="ConversationProgressForm.cs" />
     <Compile Include="QuickMoveRibbon.cs" />

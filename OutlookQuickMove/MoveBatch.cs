@@ -42,7 +42,7 @@ namespace OutlookQuickMove
             catch (Exception ex)
             {
                 failures.Add(approved.Subject);
-                QuickMoveLog.Write("Conversation: cannot reopen a listed message.", ex);
+                QuickMoveLog.Write("Quick Move: cannot reopen a listed message.", ex);
             }
             finally
             {
@@ -59,7 +59,8 @@ namespace OutlookQuickMove
             try
             {
                 var source = OutlookMail.CaptureSource(mail, subject);
-                if (approved != null && (!approved.IsSameItem(mail.EntryID, source) || !approved.Source.Matches(source)))
+                if (approved != null && (!approved.IsSameItem(mail.EntryID, source) || !approved.Source.Matches(source)
+                    || (choice.Scope == MoveScope.Subject && !string.Equals(subject, approved.Subject, StringComparison.Ordinal))))
                 {
                     changed++;
                     return;

@@ -39,6 +39,9 @@ namespace OutlookQuickMove
 
         public FolderIdentity Destination { get; }
         public bool MarkAsRead { get; }
+        public string SubjectScope { get; set; }
+        public bool BySubject => SubjectScope != null;
+        public int SelectionOnly { get; set; }
         public List<ConversationItem> Items { get; } = new List<ConversationItem>();
         public int Selected { get; set; }
         public int AlreadyThere { get; set; }
@@ -53,6 +56,9 @@ namespace OutlookQuickMove
         public string Summary(int? undoCap)
         {
             var text = new StringBuilder();
+            if (BySubject) text.AppendLine(SubjectScope);
+            if (SelectionOnly > 0)
+                text.AppendLine("Selected only (blank subject or outside the current folder): " + SelectionOnly);
             text.AppendLine("Selected mail: " + Selected + "     Additional to move: " + Items.Count(i => !i.Selected)
                 + "     Already in destination: " + AlreadyThere);
             if (CrossStore > 0)

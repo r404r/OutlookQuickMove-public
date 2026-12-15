@@ -52,11 +52,27 @@ Select `Mark as read before moving` if the selected mail should be marked as rea
 
 ![Quick Move dialog and filtered folder results](assets/user-guide/03-quick-move-dialog.png)
 
+### Move by subject
+
+Select one or more messages, highlight a destination and choose `OK (Subject)` (`Alt+S`).
+For example, three independently sent reports can have the same subject but belong to
+different conversations. Selecting just one report finds all three in the current folder.
+The search includes messages hidden by view filters and excludes subfolders.
+
+Matching compares the entire subject, ignoring case. Check `Ignore RE:, FW: and FWD: in subject matches`
+to strip repeated leading reply and forward prefixes for this operation. A blank subject
+or a selection from another folder can be moved explicitly but does not pull in other mail.
+
+The preview labels selected messages `Selection` and additional matches `Subject`.
+Each message appears once even if you select several messages with the same subject.
+Review the list and choose `Move listed messages`. Enter in the preview defaults to Cancel.
+The read option and undo limit apply to the whole list.
+
 ### Move conversations
 
 Select individual messages in one or more conversations. Choose a destination and click
-`OK(Conversation)`. Ordinary `OK`, Enter in the search box or list, and double-click still
-move only the selected messages.
+`OK (Conversation)` (`Alt+V`). Ordinary `OK` (`Alt+O`), Enter in the search box or list,
+and double-click still move only the selected messages. Use `Alt+C` or Esc to cancel the picker.
 
 Review the destination and source folders. The preview combines selected messages with
 the replies and sent messages Outlook can find. Selecting two messages in one thread

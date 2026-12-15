@@ -27,10 +27,24 @@ namespace OutlookQuickMove
                 try
                 {
                     session = application.Session;
-                    if (choice.IncludeConversation)
-                        MoveConversation(session, selectedMail, choice, skippedNonMail, unavailable, undoChanged);
-                    else
+                    if (choice.Scope == MoveScope.Selected)
+                    {
                         MoveSelected(session, selectedMail, choice, skippedNonMail, unavailable, undoChanged);
+                        return;
+                    }
+
+                    SubjectMatch subjects = null;
+                    if (choice.Scope == MoveScope.Subject)
+                    {
+                        subjects = SubjectMatch.ForCurrentFolder(application, choice.IgnoreSubjectPrefixes);
+                        if (subjects == null)
+                        {
+                            MessageBox.Show("Cannot identify the current folder. Open a mail folder and try again.",
+                                "Quick Move", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+                    }
+                    MoveWithPreview(session, selectedMail, choice, skippedNonMail, unavailable, undoChanged, subjects);
                 }
                 finally
                 {
@@ -157,8 +171,8 @@ namespace OutlookQuickMove
             return null;
         }
 
-        private static void MoveConversation(Outlook.NameSpace session, List<Outlook.MailItem> selected,
-            FolderChoice choice, int nonMail, int unavailable, Action undoChanged)
+        private static void MoveWithPreview(Outlook.NameSpace session, List<Outlook.MailItem> selected,
+            FolderChoice choice, int nonMail, int unavailable, Action undoChanged, SubjectMatch subjects)
         {
             Outlook.MAPIFolder folder = null;
             FolderIdentity destination;
@@ -174,8 +188,9 @@ namespace OutlookQuickMove
                 ComUtil.Release(folder);
             }
 
-            var planner = new ConversationPlanner(destination, choice.MarkAsRead, nonMail, unavailable);
-            if (!ConversationProgressForm.Run("Reading conversations", Prepare(session, selected, planner))) return;
+            var planner = new ConversationPlanner(destination, choice.MarkAsRead, nonMail, unavailable, subjects);
+            var title = subjects == null ? "Reading conversations" : "Matching subjects";
+            if (!ConversationProgressForm.Run(title, Prepare(session, selected, planner))) return;
             var plan = planner.Plan;
             if (!ConversationPreviewForm.Confirm(plan) || plan.Items.Count == 0) return;
 

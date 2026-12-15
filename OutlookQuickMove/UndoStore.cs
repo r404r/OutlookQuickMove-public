@@ -43,7 +43,17 @@ namespace OutlookQuickMove
         /// <summary>Whether any undo history exists. Drives the ribbon button's enabled state.</summary>
         public static bool HasAny()
         {
-            return LoadAll().Count > 0;
+            bool available;
+            return TryHasAny(out available) && available;
+        }
+
+        internal static bool TryHasAny(out bool available)
+        {
+            // Validate the entire file as before, but the Ribbon needs no ordering or trimming.
+            List<UndoEntry> records;
+            var ok = StateFile.TryReadRecords(ListFileName, ParseLine, out records);
+            available = ok && records.Count != 0;
+            return ok;
         }
 
         /// <summary>

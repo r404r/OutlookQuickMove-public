@@ -1,5 +1,7 @@
 namespace OutlookQuickMove
 {
+    internal enum MoveScope { Selected, Conversation, Subject }
+
     /// <summary>
     /// Behavior options for <see cref="FolderPickerForm"/>, so the same folder picker serves both
     /// Quick Move (move the selected mail into the chosen folder) and Go to Folder (navigate the
@@ -24,15 +26,15 @@ namespace OutlookQuickMove
         /// <summary>Whether confirming records the folder into the Quick Move frequent-targets.</summary>
         public bool RecordFrequentUse { get; private set; }
 
-        public bool AllowConversation { get; private set; }
+        public bool AllowExpandedMoves { get; private set; }
 
         public static FolderPickerOptions ForQuickMove()
         {
             return new FolderPickerOptions
             {
                 Title = "Quick Move",
-                ConfirmButtonText = "OK",
-                AllowConversation = true,
+                ConfirmButtonText = "&OK",
+                AllowExpandedMoves = true,
                 ShowMarkAsRead = true,
                 RecordFrequentUse = true
             };

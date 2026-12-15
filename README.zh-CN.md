@@ -89,13 +89,25 @@ $vstoUri = ([System.Uri](Get-Item -LiteralPath $vsto).FullName).AbsoluteUri
   `Frequent Folders`（记忆目标文件夹的数量上限和列表）和 `Undo History`（记忆移动记录
   的数量上限和清空选项）。
 
-在 Quick Move 对话框中，输入文字筛选文件夹，使用 `Up` / `Down` 切换高亮候选项，
-按 `Enter` 确认。
+在 Quick Move 对话框中输入文字筛选文件夹，用上下方向键选择目标。
+**回车默认执行普通 OK，只移动选中的邮件。** 双击文件夹也会执行相同操作。
 
-点击 `OK(Conversation)` 可预览选中邮件和 Outlook 能找到的其他会话成员，包括已发送邮件。
-请核对来源文件夹、跨数据文件的邮件和撤销上限，再点击 `Move listed messages`。
-即使选中同一会话的多封邮件，每封邮件也只移动一次。后续回复不受影响。
-详见[使用指南](docs/USER_GUIDE.zh-CN.md#连同会话一起移动)。
+| 按钮（从左到右） | 快捷键 | 功能 |
+| --- | --- | --- |
+| OK (Subject) | Alt+S | 预览选中的邮件和当前文件夹内的同主题邮件。 |
+| OK (Conversation) | Alt+V | 预览选中的邮件及 Outlook 找到的同一会话成员，包括已发送邮件。 |
+| OK | Alt+O 或 Enter | 只移动选中的邮件。 |
+| Cancel | Alt+C 或 Esc | 取消操作。 |
+
+![Quick Move 文件夹选择窗口](docs/assets/user-guide/03-quick-move-dialog.png)
+
+例如，收件箱里有三封独立发送的同主题报告，选中其中一封并按 `Alt+S` 就能预览全部三封。
+默认按完整主题匹配，忽略大小写。勾选 `Ignore RE:, FW: and FWD: in subject matches`
+可以忽略回复和转发前缀。该选项默认关闭，仅影响本次 Subject 操作。
+
+两种预览都支持多选并自动去重。请核对来源、目标、已读选项和撤销上限，再点击
+`Move listed messages`。预览窗口默认回车取消。后续新邮件不受影响。
+详见[按主题移动](docs/USER_GUIDE.zh-CN.md#按主题移动)和[连同会话一起移动](docs/USER_GUIDE.zh-CN.md#连同会话一起移动)。
 
 ## 跳转到文件夹
 

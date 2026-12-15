@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 
 namespace OutlookQuickMove
 {
@@ -38,6 +39,24 @@ namespace OutlookQuickMove
         public static void Write(string message)
         {
             Write(message, null);
+        }
+
+        // Queue only the two managed timings. No Outlook object may leave the STA.
+        public static void QueueStartup(long initMs, long trackerMs)
+        {
+            try
+            {
+                if (!ThreadPool.QueueUserWorkItem(_ => Write(
+                    "ThisAddIn_Startup managed init to Startup ms=" + initMs +
+                    ", StoreAdd subscription ms=" + trackerMs)))
+                {
+                    Write("Could not queue startup timings.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Write("Could not queue startup timings.", ex);
+            }
         }
 
         public static void Write(string message, Exception exception)

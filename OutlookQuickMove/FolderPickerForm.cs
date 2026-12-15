@@ -16,7 +16,9 @@ namespace OutlookQuickMove
         private readonly TextBox textSearch;
         private readonly ListBox listFolders;
         private readonly CheckBox checkMarkAsRead;
+        private readonly CheckBox checkIgnorePrefixes;
         private readonly Button buttonOk;
+        private readonly Button buttonSubject;
         private readonly Button buttonConversation;
         private readonly Button buttonRefresh;
         private static readonly Size ActionButtonSize = new Size(104, 32);
@@ -111,23 +113,12 @@ namespace OutlookQuickMove
                 Text = "Mark as read before moving"
             };
 
-            buttonOk = new Button
-            {
-                DialogResult = DialogResult.None,
-                Enabled = false,
-                Margin = new Padding(8, 0, 0, 0),
-                Size = ActionButtonSize,
-                Text = this.options.ConfirmButtonText
-            };
+            buttonOk = CreateActionButton(this.options.ConfirmButtonText);
+            buttonOk.Enabled = false;
             buttonOk.Click += delegate { ConfirmSelection(); };
 
-            var buttonCancel = new Button
-            {
-                DialogResult = DialogResult.Cancel,
-                Margin = new Padding(8, 0, 0, 0),
-                Size = ActionButtonSize,
-                Text = "Cancel"
-            };
+            var buttonCancel = CreateActionButton(this.options.AllowExpandedMoves ? "&Cancel" : "Cancel");
+            buttonCancel.DialogResult = DialogResult.Cancel;
 
             var buttonPanel = new FlowLayoutPanel
             {
@@ -135,33 +126,54 @@ namespace OutlookQuickMove
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = false,
                 Margin = new Padding(0),
                 Padding = new Padding(0)
             };
             buttonPanel.Controls.Add(buttonCancel);
-            if (this.options.AllowConversation)
-            {
-                buttonConversation = new Button
-                {
-                    AutoSize = true, MinimumSize = ActionButtonSize, Enabled = false,
-                    Margin = buttonOk.Margin, Padding = new Padding(8, 0, 8, 0),
-                    Text = "OK(Conversation)"
-                };
-                buttonConversation.Click += delegate { ConfirmSelection(true); };
-                buttonPanel.Controls.Add(buttonConversation);
-            }
             buttonPanel.Controls.Add(buttonOk);
+            if (this.options.AllowExpandedMoves)
+            {
+                // RightToLeft lays the default action next to Cancel on the right.
+                buttonConversation = CreateActionButton("OK (Con&versation)");
+                buttonConversation.Enabled = false;
+                buttonConversation.Click += delegate { ConfirmSelection(MoveScope.Conversation); };
+                buttonPanel.Controls.Add(buttonConversation);
+                buttonSubject = CreateActionButton("OK (&Subject)");
+                buttonSubject.Enabled = false;
+                buttonSubject.Click += delegate { ConfirmSelection(MoveScope.Subject); };
+                buttonPanel.Controls.Add(buttonSubject);
+                buttonSubject.TabIndex = 0;
+                buttonConversation.TabIndex = 1;
+                buttonOk.TabIndex = 2;
+                buttonCancel.TabIndex = 3;
+            }
 
             layout.Controls.Add(searchPanel, 0, 0);
             layout.Controls.Add(listFolders, 0, 1);
             if (this.options.ShowMarkAsRead)
             {
-                layout.Controls.Add(checkMarkAsRead, 0, 2);
+                checkIgnorePrefixes = new CheckBox
+                {
+                    AutoSize = true,
+                    Margin = new Padding(0, 0, 0, 8),
+                    Text = "Ignore RE:, FW: and FWD: in subject matches"
+                };
+                var checks = new FlowLayoutPanel
+                {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    Dock = DockStyle.Fill, Margin = new Padding(0)
+                };
+                checkMarkAsRead.Margin = new Padding(0, 0, 20, 8);
+                checks.Controls.Add(checkMarkAsRead);
+                checks.Controls.Add(checkIgnorePrefixes);
+                layout.Controls.Add(checks, 0, 2);
             }
 
             layout.Controls.Add(buttonPanel, 0, 3);
 
             Controls.Add(layout);
+            FitActionRow();
 
             AcceptButton = buttonOk;
             CancelButton = buttonCancel;
@@ -170,7 +182,38 @@ namespace OutlookQuickMove
             ApplyFilter();
         }
 
-        public bool IncludeConversation { get; private set; }
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            FitActionRow();
+        }
+
+        private void FitActionRow()
+        {
+            var row = buttonSubject?.Parent;
+            if (row?.Parent == null) return;
+            int width = row.Controls.Cast<Button>().Sum(b =>
+                Math.Max(b.MinimumSize.Width, b.PreferredSize.Width) + b.Margin.Horizontal);
+            MinimumSize = new Size(Math.Max(560, width + row.Parent.Padding.Horizontal + Width - ClientSize.Width), 420);
+        }
+
+        private static Button CreateActionButton(string text)
+        {
+            // Share the tallest preferred height in this row, including at large system fonts.
+            return new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = ActionButtonSize,
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom,
+                Margin = new Padding(8, 0, 0, 0),
+                Padding = new Padding(8, 0, 8, 0)
+            };
+        }
+
+        public MoveScope Scope { get; private set; }
+        public bool IgnoreSubjectPrefixes => checkIgnorePrefixes != null && checkIgnorePrefixes.Checked;
         public string SelectedFolderPath { get; private set; }
         public string SelectedFolderEntryId { get; private set; }
 
@@ -260,6 +303,7 @@ namespace OutlookQuickMove
         {
             buttonOk.Enabled = (refreshFolders == null || buttonRefresh.Enabled) && listFolders.SelectedItem is FolderCandidate;
             if (buttonConversation != null) buttonConversation.Enabled = buttonOk.Enabled;
+            if (buttonSubject != null) buttonSubject.Enabled = buttonOk.Enabled;
         }
 
         private void RefreshFolderList()
@@ -374,12 +418,12 @@ namespace OutlookQuickMove
             listFolders.SelectedIndex = nextIndex;
         }
 
-        private void ConfirmSelection(bool includeConversation = false)
+        private void ConfirmSelection(MoveScope scope = MoveScope.Selected)
         {
             var candidate = listFolders.SelectedItem as FolderCandidate;
             if (candidate == null || !buttonOk.Enabled) return;
 
-            IncludeConversation = includeConversation && options.AllowConversation;
+            Scope = options.AllowExpandedMoves ? scope : MoveScope.Selected;
             SelectedFolderPath = candidate.DisplayPath;
             SelectedFolderEntryId = candidate.EntryId;
             SelectedFolderStoreId = candidate.StoreId;

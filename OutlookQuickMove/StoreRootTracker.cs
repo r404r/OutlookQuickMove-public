@@ -54,8 +54,6 @@ namespace OutlookQuickMove
                         ComUtil.Release(pending);
                         ComUtil.Release(session);
                     }
-
-                    QuickMoveLog.Write("store-add tracker started.");
                 }
             }
             catch (Exception ex)

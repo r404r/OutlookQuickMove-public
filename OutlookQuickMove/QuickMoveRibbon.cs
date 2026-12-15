@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -15,23 +14,33 @@ namespace OutlookQuickMove
         private const string QuickMoveImageId = "QuickMove32";
         private const string GoToFolderImageId = "GoToFolder32";
         private const string GoToMailFolderImageId = "GoToMailFolder32";
-        private static readonly Dictionary<string, string> RibbonImageResources = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            { "QuickMove16", "OutlookQuickMove.Assets.QuickMove16.png" },
-            { QuickMoveImageId, "OutlookQuickMove.Assets.QuickMove32.png" },
-            { "GoToFolder16", "OutlookQuickMove.Assets.GoToFolder16.png" },
-            { GoToFolderImageId, "OutlookQuickMove.Assets.GoToFolder32.png" },
-            { "GoToMailFolder16", "OutlookQuickMove.Assets.GoToMailFolder16.png" },
-            { GoToMailFolderImageId, "OutlookQuickMove.Assets.GoToMailFolder32.png" },
-        };
+        private const int UndoDeferralMs = 1500;
 
-        // The ribbon UI, captured on load so the Undo button's enabled state can be refreshed
-        // after a move or an undo. Static because moves run through static helpers.
-        private static Office.IRibbonUI ribbonUi;
+        private static string ImageResource(string id)
+        {
+            switch (id)
+            {
+                case "QuickMove16":
+                case QuickMoveImageId:
+                case "GoToFolder16":
+                case GoToFolderImageId:
+                case "GoToMailFolder16":
+                case GoToMailFolderImageId:
+                    return "OutlookQuickMove.Assets." + id + ".png";
+                default:
+                    return null;
+            }
+        }
+
+        private Office.IRibbonUI ribbonUi;
+        private readonly int createdAt = Environment.TickCount;
+        private Timer undoTimer;
+        private bool starting = true;
+        private bool undoRequested;
+        private bool? undoEnabled;
 
         public string GetCustomUI(string ribbonId)
         {
-            ThisAddIn.DebugLog("GetCustomUI ribbonId=" + (ribbonId ?? "(null)"));
             if (!string.Equals(ribbonId, "Microsoft.Outlook.Explorer", StringComparison.OrdinalIgnoreCase))
             {
                 return string.Empty;
@@ -80,8 +89,8 @@ namespace OutlookQuickMove
         {
             try
             {
-                string resourceName;
-                if (string.IsNullOrEmpty(imageId) || !RibbonImageResources.TryGetValue(imageId, out resourceName))
+                var resourceName = ImageResource(imageId);
+                if (resourceName == null)
                 {
                     QuickMoveLog.Write("Ribbon image id was not recognized: " + (imageId ?? "(null)"));
                     return null;
@@ -163,13 +172,79 @@ namespace OutlookQuickMove
         public void OnRibbonLoad(Office.IRibbonUI ribbonUI)
         {
             ribbonUi = ribbonUI;
+            if (!starting && undoRequested) InvalidateUndoButton();
+        }
+
+        internal void FinishStartup()
+        {
+            CancelTimer();
+            starting = false;
+            if (undoRequested && ribbonUi != null) InvalidateUndoButton();
+        }
+
+        internal void Stop()
+        {
+            CancelTimer();
+            ribbonUi = null;
+            undoRequested = false;
+        }
+
+        private void CancelTimer()
+        {
+            if (undoTimer == null) return;
+            undoTimer.Tick -= OnUndoTimer;
+            undoTimer.Dispose();
+            undoTimer = null;
+        }
+
+        private void OnUndoTimer(object sender, EventArgs e)
+        {
+            FinishStartup();
+        }
+
+        private bool DeferEarlyQuery()
+        {
+            if (undoTimer != null) return true;
+            var elapsed = unchecked(Environment.TickCount - createdAt);
+            if (elapsed < 0 || elapsed >= UndoDeferralMs) return false;
+
+            // Only pay for a WinForms timer if Office asks during startup. The tick
+            // invalidates the control on Outlook's STA, never on a pool thread.
+            try
+            {
+                undoTimer = new Timer { Interval = UndoDeferralMs - elapsed };
+                undoTimer.Tick += OnUndoTimer;
+                undoTimer.Start();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                CancelTimer();
+                QuickMoveLog.Write("Failed to defer undo availability.", ex);
+                return false;
+            }
         }
 
         public bool OnGetUndoEnabled(Office.IRibbonControl control)
         {
             try
             {
-                return UndoStore.HasAny();
+                // An early getEnabled (including a QAT button) must not read roaming
+                // AppData. Only refresh if Office actually requested the button.
+                if (starting && DeferEarlyQuery())
+                {
+                    undoRequested = true;
+                    return false;
+                }
+
+                starting = false;
+                if (!undoEnabled.HasValue)
+                {
+                    bool available;
+                    if (!UndoStore.TryHasAny(out available)) return false;
+                    undoEnabled = available;
+                }
+                return undoEnabled.Value;
             }
             catch (Exception ex)
             {
@@ -191,8 +266,13 @@ namespace OutlookQuickMove
             }
         }
 
-        private static void InvalidateUndoButton()
+        internal void InvalidateUndoButton()
         {
+            // A move, undo or settings change takes precedence over the initial delay.
+            CancelTimer();
+            starting = false;
+            undoRequested = false;
+            undoEnabled = null;
             try
             {
                 if (ribbonUi != null)

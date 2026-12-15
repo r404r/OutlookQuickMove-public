@@ -90,12 +90,27 @@ Available buttons:
   `Frequent Folders` (the remembered-targets cap and list), and `Undo History` (the
   remembered-moves cap and a clear option).
 
-In the Quick Move dialog, type to filter folders, use `Up` / `Down` to change the highlighted candidate, and press `Enter` to confirm.
+In Quick Move, type to filter folders and use `Up` / `Down` to highlight a destination.
+**Enter defaults to OK and moves only the selected mail.** Double-clicking a folder does the same.
 
-Use `OK(Conversation)` to preview the selected messages and the other messages Outlook
-can find in their conversations, including sent mail. Review the source folders, other data
-files and undo limit, then choose `Move listed messages`. Each message moves at most once.
-Future replies are unaffected. See [the user guide](docs/USER_GUIDE.md#move-conversations).
+| Button, left to right | Shortcut | What happens |
+| --- | --- | --- |
+| OK (Subject) | Alt+S | Preview the selection and mail with matching subjects in the current folder. |
+| OK (Conversation) | Alt+V | Preview the selection and other messages Outlook finds in the same conversations, including sent mail. |
+| OK | Alt+O or Enter | Move only the selection. |
+| Cancel | Alt+C or Esc | Close without moving mail. |
+
+![Quick Move folder picker](docs/assets/user-guide/03-quick-move-dialog.png)
+
+For three independent messages in Inbox with the same subject, select one and use
+`Alt+S` to preview all three. Subject matching ignores case and compares the full text.
+Check `Ignore RE:, FW: and FWD: in subject matches` to include replies and forwards
+with those prefixes. This option starts unchecked each time and affects only Subject.
+
+Both previews combine multiple selections and list each message once. Review the sources,
+destination, read status and undo limit, then choose `Move listed messages`. Enter in the
+preview defaults to Cancel. Future mail is unaffected. See the guides for
+[Subject](docs/USER_GUIDE.md#move-by-subject) and [Conversation](docs/USER_GUIDE.md#move-conversations).
 
 ## Go to a folder
 

@@ -12,9 +12,16 @@ namespace OutlookQuickMove
         private readonly List<ConversationItem> candidates = new List<ConversationItem>();
         private readonly HashSet<string> covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        public ConversationPlanner(FolderIdentity destination, bool markAsRead, int nonMail, int unavailable)
+        private readonly SubjectMatch subjects;
+
+        public ConversationPlanner(FolderIdentity destination, bool markAsRead, int nonMail, int unavailable,
+            SubjectMatch subjects = null)
         {
-            Plan = new ConversationPlan(destination, markAsRead) { NonMail = nonMail, Unavailable = unavailable };
+            this.subjects = subjects;
+            Plan = new ConversationPlan(destination, markAsRead)
+            {
+                NonMail = nonMail, Unavailable = unavailable, SubjectScope = subjects?.Description
+            };
         }
 
         public ConversationPlan Plan { get; }
@@ -22,7 +29,7 @@ namespace OutlookQuickMove
         private ConversationItem Include(string storeId, string entryId)
         {
             if (string.IsNullOrWhiteSpace(storeId) || string.IsNullOrWhiteSpace(entryId))
-                throw new InvalidOperationException("Missing conversation item identity.");
+                throw new InvalidOperationException("Missing message identity.");
 
             var key = UndoEntry.BuildKey(storeId, entryId);
             ConversationItem item;
@@ -40,15 +47,16 @@ namespace OutlookQuickMove
         public void AddSelection(Outlook.MailItem mail)
         {
             ConversationItem seed;
+            FolderIdentity source;
             try
             {
-                var source = OutlookMail.CaptureSource(mail, OutlookMail.GetMailSubject(mail));
+                source = OutlookMail.CaptureSource(mail, OutlookMail.GetMailSubject(mail));
                 seed = Include(source.StoreId, mail.EntryID);
             }
             catch (Exception ex)
             {
                 Plan.Unavailable++;
-                QuickMoveLog.Write("Conversation: cannot identify a selected message.", ex);
+                QuickMoveLog.Write("Quick Move: cannot identify a selected message.", ex);
                 return;
             }
 
@@ -61,6 +69,11 @@ namespace OutlookQuickMove
             try
             {
                 if (!Eligible(mail)) return;
+                if (subjects != null)
+                {
+                    if (!subjects.Add(source, mail.Subject)) Plan.SelectionOnly++;
+                    return;
+                }
                 conversation = mail.GetConversation();
                 if (conversation == null)
                 {
@@ -72,7 +85,7 @@ namespace OutlookQuickMove
             catch (Exception ex)
             {
                 Plan.Incomplete++;
-                QuickMoveLog.Write("Conversation: could not finish expansion.", ex);
+                QuickMoveLog.Write("Quick Move: could not finish expansion.", ex);
             }
             finally
             {
@@ -149,6 +162,11 @@ namespace OutlookQuickMove
         // of source identities that execution will later revalidate.
         public IEnumerable<string> Inspect(Outlook.NameSpace session)
         {
+            if (subjects != null)
+            {
+                foreach (var status in subjects.Expand(session, Plan, (store, id) => Include(store, id)))
+                    yield return status;
+            }
             int index = 0;
             foreach (var candidate in candidates)
             {
@@ -180,9 +198,12 @@ namespace OutlookQuickMove
                     return;
                 }
 
-                var subject = OutlookMail.GetMailSubject(mail);
+                var rawSubject = subjects == null ? null : mail.Subject;
+                var subject = subjects == null ? OutlookMail.GetMailSubject(mail)
+                    : string.IsNullOrWhiteSpace(rawSubject) ? "(no subject)" : rawSubject;
                 var source = OutlookMail.CaptureSource(mail, subject);
-                if (!candidate.IsSameItem(mail.EntryID, source))
+                if (!candidate.IsSameItem(mail.EntryID, source) ||
+                    (subjects != null && !candidate.Selected && !subjects.Matches(source, rawSubject)))
                 {
                     Plan.Unavailable++;
                     return;
@@ -200,7 +221,7 @@ namespace OutlookQuickMove
             catch (Exception ex)
             {
                 Plan.Unavailable++;
-                QuickMoveLog.Write("Conversation: could not check a message.", ex);
+                QuickMoveLog.Write("Quick Move: could not check a message.", ex);
             }
             finally
             {

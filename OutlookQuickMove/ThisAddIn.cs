@@ -1,36 +1,35 @@
 ﻿using System;
-using Outlook = Microsoft.Office.Interop.Outlook;
+using System.Diagnostics;
 using Office = Microsoft.Office.Core;
 
 namespace OutlookQuickMove
 {
     public partial class ThisAddIn
     {
-        private void ThisAddIn_Startup(object sender, System.EventArgs e)
-        {
-            DebugLog("ThisAddIn_Startup");
+        private readonly Stopwatch startup = Stopwatch.StartNew();
+        private readonly QuickMoveRibbon ribbon = new QuickMoveRibbon();
 
-            // Subscribe to Stores.StoreAdd so newly mounted data files are recorded into the
-            // store-root baseline without scanning the whole Stores collection on the hot path.
-            StoreRootTracker.Start(this.Application);
+        private void ThisAddIn_Startup(object sender, EventArgs e)
+        {
+            var initMs = startup.ElapsedMilliseconds;
+            // Do not miss a StoreAdd during boot. This subscribes once without walking stores.
+            StoreRootTracker.Start(Application);
+            startup.Stop();
+            // These intervals exclude CLR/VSTO activation before construction.
+            QuickMoveLog.QueueStartup(initMs, startup.ElapsedMilliseconds - initMs);
         }
 
-        private void ThisAddIn_Shutdown(object sender, System.EventArgs e)
+        private void ThisAddIn_Shutdown(object sender, EventArgs e)
         {
             // Note: Outlook no longer raises this event reliably. Best-effort: unsubscribe and
             //    release the one retained Stores reference if it does fire.
+            ribbon.Stop();
             StoreRootTracker.Stop();
         }
 
         protected override Office.IRibbonExtensibility CreateRibbonExtensibilityObject()
         {
-            DebugLog("CreateRibbonExtensibilityObject");
-            return new QuickMoveRibbon();
-        }
-
-        internal static void DebugLog(string message)
-        {
-            QuickMoveLog.Write(message);
+            return ribbon;
         }
 
         #region VSTO generated code
