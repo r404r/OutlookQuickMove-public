@@ -104,6 +104,8 @@ OutlookQuickMove 是一个经典版 Outlook for Windows 的 VSTO 加载项，用
 3. 点击 `Undo Selected`。
 4. 插件会尝试把邮件移回原始文件夹，并恢复原来的已读或未读状态。
 
+`Deselect All` 取消全部勾选并保留记录。`Clear History` 会在确认后清空所有撤销记录。这两个操作都不会移动邮件。
+
 ![Undo Quick Move 对话框](assets/user-guide/04-undo-quick-move.png)
 
 ## Settings

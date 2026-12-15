@@ -15,6 +15,7 @@ namespace OutlookQuickMove
     internal sealed class UndoHistoryForm : Form
     {
         private readonly CheckedListBox listEntries;
+        private readonly TableLayoutPanel actions;
 
         public UndoHistoryForm(IList<UndoEntry> entries)
         {
@@ -43,13 +44,15 @@ namespace OutlookQuickMove
             {
                 AutoSize = true,
                 Margin = new Padding(0, 0, 0, 6),
-                Text = "Check the moves to undo (the mail is moved back to its original folder):"
+                Text = "Select messages to move back to their original folders."
             };
 
             listEntries = new CheckedListBox
             {
                 CheckOnClick = true,
                 Dock = DockStyle.Fill,
+                HorizontalScrollbar = true,
+                Margin = new Padding(0),
                 IntegralHeight = false
             };
 
@@ -74,8 +77,10 @@ namespace OutlookQuickMove
 
             layout.Controls.Add(label, 0, 0);
             layout.Controls.Add(listEntries, 0, 1);
-            layout.Controls.Add(BuildButtonRow(), 0, 2);
+            actions = BuildButtonRow();
+            layout.Controls.Add(actions, 0, 2);
             Controls.Add(layout);
+            FitActionRow();
         }
 
         /// <summary>The entries the user chose to undo (only set when <see cref="DialogResult.OK"/>).</summary>
@@ -84,71 +89,70 @@ namespace OutlookQuickMove
         /// <summary>True when the user asked to clear all history instead of undoing.</summary>
         public bool ClearAllRequested { get; private set; }
 
-        private Control BuildButtonRow()
+        protected override void OnFontChanged(EventArgs e)
         {
+            base.OnFontChanged(e);
+            FitActionRow();
+        }
+
+        private void FitActionRow()
+        {
+            if (actions?.Parent == null) return;
+            var width = actions.Controls.Cast<Button>().Sum(button =>
+                Math.Max(button.MinimumSize.Width, button.PreferredSize.Width) + button.Margin.Horizontal);
+            MinimumSize = new Size(Math.Max(560, width + actions.Parent.Padding.Horizontal + Width - ClientSize.Width), 360);
+        }
+
+        private static Button ActionButton(string text, int leftGap)
+        {
+            return new Button
+            {
+                Text = text,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(88, 32),
+                Dock = DockStyle.Fill,
+                Margin = new Padding(leftGap, 0, 0, 0),
+                Padding = new Padding(8, 0, 8, 0)
+            };
+        }
+
+        private TableLayoutPanel BuildButtonRow()
+        {
+            // One shared height. Only the gap between the two groups grows with the window.
             var row = new TableLayoutPanel
             {
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 2,
+                ColumnCount = 6,
+                RowCount = 1,
                 Dock = DockStyle.Fill,
-                Margin = new Padding(0, 8, 0, 0)
+                Margin = new Padding(0, 12, 0, 0)
             };
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int i = 0; i < row.ColumnCount; i++)
+                row.ColumnStyles.Add(i == 3 ? new ColumnStyle(SizeType.Percent, 100F) : new ColumnStyle(SizeType.AutoSize));
 
-            var buttonSelectAll = new Button { AutoSize = true, Margin = new Padding(0, 0, 8, 0), Text = "Select All" };
+            var buttonSelectAll = ActionButton("Select All", 0);
             buttonSelectAll.Click += delegate { SetAllChecked(true); };
 
-            var buttonClear = new Button { AutoSize = true, Margin = new Padding(0, 0, 8, 0), Text = "Clear" };
+            var buttonClear = ActionButton("Deselect All", 8);
             buttonClear.Click += delegate { SetAllChecked(false); };
 
-            var buttonClearHistory = new Button { AutoSize = true, Margin = new Padding(0, 0, 0, 0), Text = "Clear History" };
+            var buttonClearHistory = ActionButton("Clear History", 20);
             buttonClearHistory.Click += delegate { ClearHistory(); };
 
-            var leftButtons = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                Margin = new Padding(0)
-            };
-            leftButtons.Controls.Add(buttonSelectAll);
-            leftButtons.Controls.Add(buttonClear);
-            leftButtons.Controls.Add(buttonClearHistory);
-
-            var buttonUndo = new Button
-            {
-                DialogResult = DialogResult.None,
-                Margin = new Padding(8, 0, 0, 0),
-                Size = new Size(110, 28),
-                Text = "Undo Selected"
-            };
+            var buttonUndo = ActionButton("Undo Selected", 24);
             buttonUndo.Click += delegate { ConfirmUndo(); };
 
-            var buttonCancel = new Button
-            {
-                DialogResult = DialogResult.Cancel,
-                Margin = new Padding(8, 0, 0, 0),
-                Size = new Size(88, 28),
-                Text = "Cancel"
-            };
+            var buttonCancel = ActionButton("Cancel", 8);
+            buttonCancel.DialogResult = DialogResult.Cancel;
 
-            var rightButtons = new FlowLayoutPanel
-            {
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.RightToLeft,
-                Margin = new Padding(0)
-            };
-            rightButtons.Controls.Add(buttonCancel);
-            rightButtons.Controls.Add(buttonUndo);
-
-            row.Controls.Add(leftButtons, 0, 0);
-            row.Controls.Add(rightButtons, 1, 0);
-
+            row.Controls.Add(buttonSelectAll, 0, 0);
+            row.Controls.Add(buttonClear, 1, 0);
+            row.Controls.Add(buttonClearHistory, 2, 0);
+            row.Controls.Add(buttonUndo, 4, 0);
+            row.Controls.Add(buttonCancel, 5, 0);
             AcceptButton = buttonUndo;
             CancelButton = buttonCancel;
             return row;

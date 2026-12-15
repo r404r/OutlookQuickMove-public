@@ -116,6 +116,9 @@ If multiple items are selected, the add-in asks for confirmation and uses the fi
 3. Click `Undo Selected`.
 4. The add-in tries to move the mail items back to their original folders and restore their previous read or unread state.
 
+`Deselect All` unchecks the list and keeps every record. `Clear History` asks for confirmation
+before removing all undo records. Neither action moves mail.
+
 ![Undo Quick Move dialog](assets/user-guide/04-undo-quick-move.png)
 
 ## Settings
