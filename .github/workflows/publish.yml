@@ -122,8 +122,15 @@ jobs:
           $files = Get-ChildItem -File -Force -Recurse | ForEach-Object { [IO.Path]::GetRelativePath($PWD.Path, $_.FullName) }
           if (Compare-Object $expected $files) { throw 'Unexpected installer contents.' }
           $bytes = [IO.File]::ReadAllBytes((Resolve-Path $dll))
-          foreach ($encoding in @([Text.Encoding]::ASCII, [Text.Encoding]::Unicode)) {
-            if ($encoding.GetString($bytes) -match '(?i)\.pdb\b|[A-Z]:[\\/](?![\\/])|\\Users\\|-----BEGIN .*PRIVATE KEY') {
+          # UTF-16 strings can start at either byte offset. A drive prefix followed
+          # by a control byte in binary metadata cannot start a Windows path.
+          $views = @(
+            [Text.Encoding]::ASCII.GetString($bytes)
+            [Text.Encoding]::Unicode.GetString($bytes)
+            [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+          )
+          foreach ($view in $views) {
+            if ($view -match '(?i)\.pdb\b|[A-Z]:[\\/](?![\\/\x00-\x1f])|\\Users\\|-----BEGIN .*PRIVATE KEY') {
               throw 'Potential debug path or private material in the add-in.'
             }
           }
